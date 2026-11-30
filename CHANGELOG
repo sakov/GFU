@@ -1,5 +1,11 @@
+v0.45
+  PS 20261130
+  -- Refactored regrid_ll.c and cached triangulations when cycling through
+     layers.
+  -- The caching required adding ncu_readfield_id() and ncu_writefield_id()
+     to ncutils.c to work with opened netcdf files.
 v0.44
-  PS 2025118
+  PS 2026118
   -- Modified ncmask to handle multiple variables of the same 2D shape.
   -- Modified ncutils.c.
 v0.43

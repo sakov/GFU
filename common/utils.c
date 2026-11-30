@@ -270,7 +270,6 @@ int varistime(int ncid, int varid)
 {
     char varname[NC_MAX_NAME];
     int ndims;
-    size_t attlen;
     char attname[MAXSTRLEN];
     int i;
 
@@ -288,9 +287,7 @@ int varistime(int ncid, int varid)
     if (!ncw_att_exists(ncid, varid, "units"))
         return 0;
 
-    ncw_inq_attlen(ncid, varid, "units", &attlen);
-    assert(attlen < MAXSTRLEN);
-    ncw_get_att_text(ncid, varid, "units", attname);
+    ncw_get_att_text_n(ncid, varid, "units", attname, MAXSTRLEN);
     if (strstr(attname, "since") == NULL)
         return 0;
 

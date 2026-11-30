@@ -656,19 +656,50 @@ void ncu_readvardouble(int ncid, int varid, size_t n, double v[])
     ncu_postprocess_read(ncid, varid, NULL, NULL, n, v, 1, 1);
 }
 
+/** Reads one horizontal field (layer) from an already-open NetCDF file.
+ */
+void ncu_readfield_id(int ncid, char fname[], char varname[], int varid, int k, int ni, int nj, int nk, float* v)
+{
+    size_t start[NC_MAX_DIMS], count[NC_MAX_DIMS], n;
+
+    ncu_get_field_slice("ncu_readfield", fname, varname, ncid, varid, k, ni, nj, nk, 0, start, count, &n);
+    ncw_get_vara_float_fixerange(ncid, varid, start, count, v);
+    ncu_postprocess_read(ncid, varid, start, count, n, v, 0, 0);
+}
+
 /** Reads one horizontal field (layer) for a variable from a NetCDF file.
  ** Verifies that the field dimensions are ni x nj.
  */
 void ncu_readfield(char fname[], char varname[], int k, int ni, int nj, int nk, float* v)
 {
     int ncid, varid;
-    size_t start[4], count[4], n;
 
     ncw_open(fname, NC_NOWRITE, &ncid);
     ncw_inq_varid(ncid, varname, &varid);
-    ncu_get_field_slice("ncu_readfield", fname, varname, ncid, varid, k, ni, nj, nk, 0, start, count, &n);
-    ncw_get_vara_float_fixerange(ncid, varid, start, count, v);
-    ncu_postprocess_read(ncid, varid, start, count, n, v, 0, 0);
+    ncu_readfield_id(ncid, fname, varname, varid, k, ni, nj, nk, v);
+    ncw_close(ncid);
+}
+
+/** Writes one horizontal field (layer) to an already-open NetCDF file.
+ */
+void ncu_writefield_id(int ncid, char fname[], char varname[], int varid, int k, int ni, int nj, int nk, float* v)
+{
+    size_t start[NC_MAX_DIMS], count[NC_MAX_DIMS], n;
+
+    ncu_get_field_slice("ncu_writefield", fname, varname, ncid, varid, k, ni, nj, nk, 1, start, count, &n);
+    ncu_preprocess_write(ncid, varid, n, v, 0);
+    ncu_put_vara(ncid, varid, start, count, n, v, 0);
+}
+
+/** Writes one horizontal field (layer) for a variable to a NetCDF file.
+ */
+void ncu_writefield(char fname[], char varname[], int k, int ni, int nj, int nk, float* v)
+{
+    int ncid, varid;
+
+    ncw_open(fname, NC_WRITE, &ncid);
+    ncw_inq_varid(ncid, varname, &varid);
+    ncu_writefield_id(ncid, fname, varname, varid, k, ni, nj, nk, v);
     ncw_close(ncid);
 }
 
@@ -684,21 +715,6 @@ void ncu_writefield_double(char fname[], char varname[], int k, int ni, int nj, 
     ncu_get_field_slice("ncu_writefield_double", fname, varname, ncid, varid, k, ni, nj, nk, 1, start, count, &n);
     ncu_preprocess_write(ncid, varid, n, v, 1);
     ncu_put_vara(ncid, varid, start, count, n, v, 1);
-    ncw_close(ncid);
-}
-
-/** Writes one horizontal field (layer) for a variable to a NetCDF file.
- */
-void ncu_writefield(char fname[], char varname[], int k, int ni, int nj, int nk, float* v)
-{
-    int ncid, varid;
-    size_t start[4], count[4], n;
-
-    ncw_open(fname, NC_WRITE, &ncid);
-    ncw_inq_varid(ncid, varname, &varid);
-    ncu_get_field_slice("ncu_writefield", fname, varname, ncid, varid, k, ni, nj, nk, 1, start, count, &n);
-    ncu_preprocess_write(ncid, varid, n, v, 0);
-    ncu_put_vara(ncid, varid, start, count, n, v, 0);
     ncw_close(ncid);
 }
 
