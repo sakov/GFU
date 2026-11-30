@@ -1,3 +1,15 @@
+v0.46
+  PS 20261201
+  -- Modified ncave.c:
+     - No temporary tile files: Removed tmpdirname, gettilename(), dir_*(), and
+       rmentry().
+     - Double-precision & NaN-safe accumulation: Accumulates into double* sum
+       and int* cnt per grid cell, emitting NAN only when cnt == 0.
+     - Cached open file handles: Keeps up to MAX_OPEN_SRCS (512) input files
+       open across batches per rank, and writes directly to ncid_dst via
+       ncu_writefield_id.
+     - Safe CLI parsing: Added missing-argument checks on -o and IDX0/IDX1
+       macros so no brackets get stripped.
 v0.45
   PS 20261130
   -- Refactored regrid_ll.c and cached triangulations when cycling through
@@ -20,7 +32,8 @@ v0.41
   - REGRID_LL: cosmetic changes.
 v0.40
   PS 20260826
-  - NCMINMAX: set minimal and maximal values to NaN if all values are invalid (fill values or NaNs).
+  - NCMINMAX: set minimal and maximal values to NaN if all values are invalid
+    (fill values or NaNs).
 v0.39
   PS 20260417
   - NCAVE: a slight modification of usage().

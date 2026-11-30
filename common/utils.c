@@ -35,7 +35,15 @@ void quit(char* format, ...)
     va_end(args);
     fprintf(stderr, "\n\n");
 #if defined(MPI)
-    MPI_Abort(MPI_COMM_WORLD, 1);
+    {
+        int initialized = 0;
+        int finalized = 0;
+
+        MPI_Initialized(&initialized);
+        MPI_Finalized(&finalized);
+        if (initialized && !finalized)
+            MPI_Abort(MPI_COMM_WORLD, 1);
+    }
 #endif
 
     exit(1);
