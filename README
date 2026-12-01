@@ -48,7 +48,7 @@ GFU is developed for GNU/Linux platform. Edit Makefile if necessary.
 
 DEPENDENCIES
   all: libnetcdf
-  regrid_ll: libnn (provided by nn-c)
+  regrid_ll: libnn (provided by nn-c), MPI (optional)
   ncave: MPI (optional)
 
 CONTACT

@@ -152,9 +152,9 @@ static void hemi_reset_cache(hemi_t* h)
 static void usage(int status)
 {
 #if defined(MPI)
-    printf("  Usage: [mpirun -np <ncpu>] %s -i <src> -o <dst> -v <var1> [var2 ...] -gi <src grid> <lon> <lat> [<numlayers>] -go <dst grid> <lon> <lat> [<numlayers>] [-k k1 [k2]] [-b] [-d <level>] [-m] [-n] [-s] [-t] [-V <level>]\n", PROGRAM_NAME);
+    printf("  Usage: [mpirun -np <ncpu>] %s -i <src> -o <dst> -v <var1> [<var2> ...] -gi <src grid> <lon> <lat> [<numlayers>] -go <dst grid> <lon> <lat> [<numlayers>] [-k k1 [k2]] [-b] [-d <level>] [-m] [-n] [-s] [-t] [-V <level>]\n", PROGRAM_NAME);
 #else
-    printf("  Usage: %s -i <src> -o <dst> -v <var1> [var2 ...] -gi <src grid> <lon> <lat> [<numlayers>] -go <dst grid> <lon> <lat> [<numlayers>] [-k k1 [k2]] [-b] [-d <level>] [-m] [-n] [-s] [-t] [-V <level>]\n", PROGRAM_NAME);
+    printf("  Usage: %s -i <src> -o <dst> -v <var> [...] -gi <src grid> <lon> <lat> [<numlayers>] -go <dst grid> <lon> <lat> [<numlayers>] [-k k1 [k2]] [-b] [-d <level>] [-m] [-n] [-s] [-t] [-V <level>]\n", PROGRAM_NAME);
 #endif
     printf("         %s -v\n", PROGRAM_NAME);
     printf("  Options:\n");

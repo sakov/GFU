@@ -127,7 +127,7 @@ clean:
 	rm -f bin/*
 
 tar:
-	make clean; cd ..; tar -czvf gfu-v$(VERSION).tar.gz gfu; echo "  ->../gfu-v$(VERSION).tar.gz"
+	make clean; cd ..; tar --exclude='.git' --exclude='.gitignore' -czvf gfu-v$(VERSION).tar.gz $(notdir $(CURDIR)); echo "  -> ../gfu-v$(VERSION).tar.gz"
 
 indent:
 	@for f in */*.[ch]; do \
