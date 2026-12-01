@@ -26,13 +26,17 @@
 #include "utils.h"
 
 #define PROGRAM_NAME "ncminmax"
-#define PROGRAM_VERSION "0.14"
+#define PROGRAM_VERSION "0.15"
 #define VERBOSE_DEF 0
 #define NVAR_INC 10
 
 #define MASKTYPE_NONE 0
 #define MASKTYPE_BINARY 1
 #define MASKTYPE_NLAYERS 2
+
+#define IDX0 0
+#define IDX1 1
+#define IDX2 2
 
 int verbose = VERBOSE_DEF;
 int strict = 0;
@@ -62,7 +66,7 @@ static void parse_commandline(int argc, char* argv[], char** fname, int* nvar, c
     if (argc == 1)
         usage(0);
 
-    if (argc == 2 && argv[1][0] == '-' && argv[1][1] == 'v') {
+    if (argc == 2 && argv[IDX1][IDX0] == '-' && argv[IDX1][IDX1] == 'v' && argv[IDX1][IDX2] == '\0') {
         printf("  %s v%s\n", PROGRAM_NAME, PROGRAM_VERSION);
         printf("  GFU v%s\n", VERSION);
         exit(0);
@@ -70,44 +74,41 @@ static void parse_commandline(int argc, char* argv[], char** fname, int* nvar, c
 
     i = 1;
     while (i < argc) {
-        if (argv[i][0] == '-') {
-            if (argv[i][1] == 'v') {
+        if (argv[i][IDX0] == '-') {
+            if (argv[i][IDX1] == 'v' && argv[i][IDX2] == '\0') {
                 i++;
-                if (i == argc || argv[i][0] == '-')
+                if (i == argc || argv[i][IDX0] == '-')
                     quit("no verbosity level specified after \"-v\"");
-                str2int(argv[i], &verbose);
+                if (!str2int(argv[i], &verbose))
+                    quit("could not convert \"%s\" to int", argv[i]);
                 i++;
-            } else if (argv[i][1] == 's') {
+            } else if (argv[i][IDX1] == 's' && argv[i][IDX2] == '\0') {
                 strict = 1;
                 i++;
-            } else if (argv[i][1] == 'a') {
+            } else if (argv[i][IDX1] == 'a' && argv[i][IDX2] == '\0') {
                 doave = 1;
                 i++;
-            } else if (argv[i][1] == 'm') {
+            } else if (argv[i][IDX1] == 'm' && argv[i][IDX2] == '\0') {
                 i++;
-                if (i >= argc)
-                    quit("no mask file name specified after \"-m\"\n");
+                if (i >= argc || argv[i][IDX0] == '-')
+                    quit("no mask file name specified after \"-m\"");
                 if (*mfname != NULL)
-                    quit("-m: mask file name already specified\n");
-                *mfname = argv[i];
-                i++;
-                if (i >= argc)
-                    quit("no mask variable name specified after \"-m\"\n");
-                *mvarname = argv[i];
-                i++;
+                    quit("-m: mask file name already specified");
+                *mfname = argv[i++];
+                if (i >= argc || argv[i][IDX0] == '-')
+                    quit("no mask variable name specified after \"-m\"");
+                *mvarname = argv[i++];
             } else
                 quit("unknown option \"%s\"", argv[i]);
         } else if (*fname == NULL) {
-            *fname = argv[i];
-            i++;
-            if (i == argc || argv[i][0] == '-')
+            *fname = argv[i++];
+            if (i == argc || argv[i][IDX0] == '-')
                 quit("no variable specified");
-            while (i < argc && argv[i][0] != '-') {
+            while (i < argc && argv[i][IDX0] != '-') {
                 if (*nvar % NVAR_INC == 0)
-                    *vars = realloc(*vars, (*nvar + NVAR_INC) * sizeof(void*));
-                (*vars)[*nvar] = argv[i];
+                    *vars = realloc(*vars, (size_t) (*nvar + NVAR_INC) * sizeof(char*));
+                (*vars)[*nvar] = argv[i++];
                 (*nvar)++;
-                i++;
             }
         } else
             usage(1);
@@ -123,13 +124,18 @@ int main(int argc, char* argv[])
     char** vars = NULL;
     char* mfname = NULL;
     char* mvarname = NULL;
-
     int vid;
 
     parse_commandline(argc, argv, &fname, &nvar, &vars, &mfname, &mvarname);
+    if (fname == NULL)
+        quit("no file specified");
+
+    ncw_set_quitfn(quit);
+    ncu_set_quitfn(quit);
 
     for (vid = 0; vid < nvar; ++vid) {
         char* var = vars[vid];
+        int var_verbose = verbose;
 
         int ncid = -1, varid = -1, ndims = -1;
         int dimids[NC_MAX_DIMS];
@@ -154,29 +160,26 @@ int main(int argc, char* argv[])
         nk = ncu_getnfields(fname, var);
         if (nk == 0)
             nk = 1;
-        if (nk == 1 && verbose == 2)
-            verbose = 1;
-
-        ncw_set_quitfn(quit);
-        ncu_set_quitfn(quit);
+        if (nk == 1 && var_verbose == 2)
+            var_verbose = 1;
 
         ncw_open(fname, NC_NOWRITE, &ncid);
         ncw_inq_varid(ncid, var, &varid);
         ncw_inq_var(ncid, varid, NULL, NULL, &ndims, dimids, NULL);
-        for (i = 0; i < ndims; ++i)
+        for (i = 0; i < (size_t) ndims; ++i)
             ncw_inq_dimlen(ncid, dimids[i], &dimlens[i]);
         size = ncw_get_varsize(ncid, varid);
         if (nk > 1)
             ncw_close(ncid);
 
-        v = calloc(size / nk, sizeof(double));
+        v = calloc(size / (size_t) nk, sizeof(double));
 
         if (mfname != NULL) {
             ncw_open(mfname, NC_NOWRITE, &mncid);
             ncw_inq_varid(mncid, mvarname, &mvarid);
             msize = ncw_get_varsize(mncid, mvarid);
-            if (msize != size / nk)
-                quit("mask size %zu is not equal to layer size %zu", msize, size / nk);
+            if (msize != size / (size_t) nk)
+                quit("mask size %zu is not equal to layer size %zu", msize, size / (size_t) nk);
             mask = calloc(msize, sizeof(int));
             ncw_get_var_int(mncid, mvarid, mask);
             ncw_close(mncid);
@@ -211,14 +214,14 @@ int main(int argc, char* argv[])
                 ncw_close(ncid);
             }
 
-            for (i = 0; i < size / nk; ++i, ++ij) {
+            for (i = 0; i < size / (size_t) nk; ++i, ++ij) {
                 if (mask != NULL && mask[i] <= k)
                     continue;
                 if (isnan(v[i])) {
                     if (!strict)
                         continue;
                     else
-                        quit("%s(%d) = missing", var, i);
+                        quit("%s(%zu) = missing", var, ij);
                 }
                 if (v[i] > max) {
                     max = v[i];
@@ -230,7 +233,7 @@ int main(int argc, char* argv[])
                 }
                 ave += v[i];
                 n++;
-                if (verbose > 1) {
+                if (var_verbose > 1) {
                     if (v[i] > max_k) {
                         max_k = v[i];
                         imax_k = i;
@@ -243,41 +246,40 @@ int main(int argc, char* argv[])
                     n_k++;
                 }
             }
-            if (verbose == 1 && nk > 1) {
+            if (var_verbose == 1 && nk > 1) {
                 printf(".");
                 fflush(stdout);
             }
-            if (verbose > 1 && n_k > 0) {
+            if (var_verbose > 1 && n_k > 0) {
                 if (doave) {
                     ave_k /= (double) n_k;
                     printf("    %s: %d: %.4g %.4g %.4g (", var, k, min_k, ave_k, max_k);
                 } else
                     printf("    %s: %d: %.4g %.4g (", var, k, min_k, max_k);
-                for (i = ndims - 2, slabsize = size / nk; i < ndims; ++i) {
+                for (i = (size_t) (ndims - 2), slabsize = size / (size_t) nk; i < (size_t) ndims; ++i) {
                     size_t ii;
 
                     slabsize /= dimlens[i];
                     ii = imin_k / slabsize;
-                    printf((i == ndims - 2) ? "%lu" : ", %lu", ii);
+                    printf((i == (size_t) (ndims - 2)) ? "%zu" : ", %zu", ii);
                     imin_k = imin_k - slabsize * ii;
                 }
                 printf(") (");
-                for (i = ndims - 2, slabsize = size / nk; i < ndims; ++i) {
+                for (i = (size_t) (ndims - 2), slabsize = size / (size_t) nk; i < (size_t) ndims; ++i) {
                     size_t ii;
 
                     slabsize /= dimlens[i];
                     ii = imax_k / slabsize;
-                    printf((i == ndims - 2) ? "%lu" : ", %lu", ii);
+                    printf((i == (size_t) (ndims - 2)) ? "%zu" : ", %zu", ii);
                     imax_k = imax_k - slabsize * ii;
                 }
                 printf(")\n");
             }
         }
-        if (verbose == 1 && nk > 1)
+        if (var_verbose == 1 && nk > 1)
             printf("\n");
 
-        if (mask != NULL)
-            free(mask);
+        free(mask);
         free(v);
 
         if (min > max) {
@@ -285,8 +287,8 @@ int main(int argc, char* argv[])
             max = NAN;
         }
 
-        ave /= (double) n;
-        if (verbose) {
+        ave = (n > 0) ? (ave / (double) n) : NAN;
+        if (var_verbose) {
             if (verbose == 1 && vid == 0)
                 printf("  %s:\n", fname);
             printf("    %s:\n", var);
@@ -295,46 +297,44 @@ int main(int argc, char* argv[])
             if (doave)
                 printf("      ave = %.4g\n", ave);
             printf("      size = ");
-            for (i = 0; i < ndims; ++i)
-                printf((i > 0) ? " x %lu" : "%lu", dimlens[i]);
+            for (i = 0; i < (size_t) ndims; ++i)
+                printf((i > 0) ? " x %zu" : "%zu", dimlens[i]);
             printf("\n");
-            printf("      imin = %lu (", imin);
-            for (i = 0, slabsize = size; i < ndims; ++i) {
+            printf("      imin = %zu (", imin);
+            for (i = 0, slabsize = size; i < (size_t) ndims; ++i) {
                 size_t ii;
 
                 slabsize /= dimlens[i];
                 ii = imin / slabsize;
-                printf((i == 0) ? "%lu" : ", %lu", ii);
+                printf((i == 0) ? "%zu" : ", %zu", ii);
                 imin = imin - slabsize * ii;
             }
             printf(")\n");
-            printf("      imax = %lu (", imax);
-            slabsize = size;
-            for (i = 0, slabsize = size; i < ndims; ++i) {
+            printf(" imax = %zu (", imax);
+            for (i = 0, slabsize = size; i < (size_t) ndims; ++i) {
                 size_t ii;
 
                 slabsize /= dimlens[i];
                 ii = imax / slabsize;
-                printf((i == 0) ? "%lu" : ", %lu", ii);
+                printf((i == 0) ? "%zu" : ", %zu", ii);
                 imax = imax - slabsize * ii;
             }
             printf(")\n");
-            printf("      %zu valid values (%.2f%%)\n", n, (double) n / (double) size * 100.0);
+            printf(" %zu valid values (%.2f%%)\n", n, (double) n / (double) size * 100.0);
         } else {
             if (nvar == 1) {
                 if (doave)
-                    printf("  %.4g %.4g %.4g\n", min, ave, max);
+                    printf(" %.4g %.4g %.4g\n", min, ave, max);
                 else
-                    printf("  %.4g %.4g\n", min, max);
+                    printf(" %.4g %.4g\n", min, max);
             } else {
                 if (doave)
-                    printf("  %s: %.4g %.4g %.4g\n", var, min, ave, max);
+                    printf(" %s: %.4g %.4g %.4g\n", var, min, ave, max);
                 else
-                    printf("  %s: %.4g %.4g\n", var, min, max);
+                    printf(" %s: %.4g %.4g\n", var, min, max);
             }
         }
     }
-
     free(vars);
 
     return 0;

@@ -27,7 +27,7 @@
 #include "stringtable.h"
 
 #define PROGRAM_NAME "ncd2f"
-#define PROGRAM_VERSION "0.07"
+#define PROGRAM_VERSION "0.08"
 
 #define VERBOSE_DEF 1
 
@@ -35,6 +35,10 @@
 #define NVAR_INC 100
 #define MAXSIZE (1024 * 1024 * 256)
 #define TEMPVARSUF "_d2f_tmp"
+
+#define IDX0 0
+#define IDX1 1
+#define IDX2 2
 
 int verbose = VERBOSE_DEF;
 
@@ -66,7 +70,7 @@ static void parse_commandline(int argc, char* argv[], char** fname_src, char** f
     if (argc == 1)
         usage(0);
 
-    if (argc == 2 && argv[1][0] == '-' && argv[1][1] == 'v') {
+    if (argc == 2 && argv[IDX1][IDX0] == '-' && argv[IDX1][IDX1] == 'v' && argv[IDX1][IDX2] == '\0') {
         printf("  %s v%s\n", PROGRAM_NAME, PROGRAM_VERSION);
         printf("  GFU v%s\n", VERSION);
         exit(0);
@@ -74,40 +78,40 @@ static void parse_commandline(int argc, char* argv[], char** fname_src, char** f
 
     i = 1;
     while (i < argc) {
-        if (argv[i][0] != '-') {
+        if (argv[i][IDX0] != '-') {
             printf("  error: argument \"%s\" does not follow usage\n", argv[i]);
             usage(1);
         }
         if (strcmp(argv[i], "-i") == 0) {
             i++;
-            if (i == argc || argv[i][0] == '-')
+            if (i == argc || argv[i][IDX0] == '-')
                 quit("no file name found after \"-i\"");
-            *fname_src = argv[i];
-            i++;
+            *fname_src = argv[i++];
         } else if (strcmp(argv[i], "-o") == 0) {
             i++;
-            if (i == argc || argv[i][0] == '-')
+            if (i == argc || argv[i][IDX0] == '-')
                 quit("no file name found after \"-o\"");
-            *fname_dst = argv[i];
-            i++;
+            *fname_dst = argv[i++];
         } else if (strcmp(argv[i], "-v") == 0) {
             i++;
-            if (i >= argc)
-                quit("no variable specified after \"-v\"\n");
-            if (*nvar % NVAR_INC == 0)
-                *vars = realloc(*vars, (*nvar + NVAR_INC) * sizeof(void*));
-            (*vars)[*nvar] = strdup(argv[i]);
-            (*nvar)++;
-            i++;
+            if (i >= argc || argv[i][IDX0] == '-')
+                quit("no variable specified after \"-v\"");
+            while (i < argc && argv[i][IDX0] != '-') {
+                if (*nvar % NVAR_INC == 0)
+                    *vars = realloc(*vars, (size_t) (*nvar + NVAR_INC) * sizeof(char*));
+                (*vars)[*nvar] = strdup(argv[i++]);
+                (*nvar)++;
+            }
         } else if (strcmp(argv[i], "-x") == 0) {
             i++;
-            if (i >= argc)
-                quit("no variable specified after \"-x\"\n");
-            if (*nvar_ex % NVAR_INC == 0)
-                *vars_ex = realloc(*vars_ex, (*nvar_ex + NVAR_INC) * sizeof(void*));
-            (*vars_ex)[*nvar_ex] = strdup(argv[i]);
-            (*nvar_ex)++;
-            i++;
+            if (i >= argc || argv[i][IDX0] == '-')
+                quit("no variable specified after \"-x\"");
+            while (i < argc && argv[i][IDX0] != '-') {
+                if (*nvar_ex % NVAR_INC == 0)
+                    *vars_ex = realloc(*vars_ex, (size_t) (*nvar_ex + NVAR_INC) * sizeof(char*));
+                (*vars_ex)[*nvar_ex] = strdup(argv[i++]);
+                (*nvar_ex)++;
+            }
         } else if (strcmp(argv[i], "-O") == 0) {
             *clobber = 1;
             i++;
@@ -171,7 +175,7 @@ static int copy_vardef_newtype(int ncid_src, int varid_src, int ncid_dst, char* 
 
             ncw_inq_dimid(ncid_dst, dimname, &dimid_dst);
             ncw_inq_dimlen(ncid_dst, dimid_dst, &len_dst);
-            if (len == len_dst) {       /* (all good) */
+            if (len == len_dst) {
                 dimids_dst[i] = dimid_dst;
                 continue;
             }
@@ -212,7 +216,7 @@ static int copy_vardef_newtype(int ncid_src, int varid_src, int ncid_dst, char* 
                     if (strlen(buf) < NC_MAX_NAME)
                         strcpy(dimname_dst, buf);
                     else {
-                        int diff = strlen(buf) - NC_MAX_NAME + 1;
+                        int diff = (int) strlen(buf) - NC_MAX_NAME + 1;
 
                         dimname[NC_MAX_NAME - diff] = 0;
                         sprintf(dimname_dst, "%s%d", dimname, j);
@@ -221,22 +225,22 @@ static int copy_vardef_newtype(int ncid_src, int varid_src, int ncid_dst, char* 
                 if (ncw_dim_exists(ncid_dst, dimname_dst)) {
                     ncw_inq_dimid(ncid_dst, dimname_dst, &dimid_dst);
                     ncw_inq_dimlen(ncid_dst, dimid_dst, &len_dst);
-                    if (len_dst == len) {       /* (all good) */
+                    if (len_dst == len) {
                         dimids_dst[i] = dimid_dst;
                         break;
                     }
                 } else
-                    break;      /* this name is unique, dimids_dst[i] remains 
-                                 * -1 */
+                    break;
             }
-            if (j == DIMNAME_NTRIES) {  /* (error) */
+            if (j == DIMNAME_NTRIES) {
                 char fname_dst[MAXSTRLEN];
 
                 strncpy(fname_dst, ncw_get_path(ncid_dst), MAXSTRLEN - 1);
-                ncw_close(ncid_dst);    /* (to be able to examine the file) */
+                fname_dst[MAXSTRLEN - 1] = '\0';
+                ncw_close(ncid_dst);
                 quit("\"%s\": ncw_copy_vardef(): technical problem copying \"%s\" from \"%s\"\n", fname_dst, varname, ncw_get_path(ncid_src));
             }
-            if (dimids_dst[i] >= 0)     /* (all good) */
+            if (dimids_dst[i] >= 0)
                 continue;
             ncw_def_dim(ncid_dst, dimname_dst, (dimids_src[i] == unlimdimid_src) ? NC_UNLIMITED : len, &dimids_dst[i]);
         }
@@ -313,7 +317,7 @@ int main(int argc, char* argv[])
      * get variables to convert
      */
     if (varnames_src == NULL) {
-        int nvar_all, vid;
+        int nvar_all;
 
         nvar = 0;
         ncw_inq_nvars(ncid_src, &nvar_all);
@@ -328,12 +332,12 @@ int main(int argc, char* argv[])
             ncw_inq_var_deflate(ncid_src, vid, NULL, &deflate, &dlevel);
             if ((type != NC_DOUBLE && type != NC_FLOAT) || ncu_getnfields(fname_src, name) == 0 || (type == NC_FLOAT && deflate && dlevel != 0)) {
                 if (nvar_cp % NVAR_INC == 0)
-                    varnames_cp = realloc(varnames_cp, (nvar_cp + NVAR_INC) * sizeof(void*));
+                    varnames_cp = realloc(varnames_cp, (size_t) (nvar_cp + NVAR_INC) * sizeof(char*));
                 varnames_cp[nvar_cp] = strdup(name);
                 nvar_cp++;
             } else {
                 if (nvar % NVAR_INC == 0)
-                    varnames_src = realloc(varnames_src, (nvar + NVAR_INC) * sizeof(void*));
+                    varnames_src = realloc(varnames_src, (size_t) (nvar + NVAR_INC) * sizeof(char*));
                 varnames_src[nvar] = strdup(name);
                 nvar++;
             }
@@ -359,10 +363,7 @@ int main(int argc, char* argv[])
                 quit("%s: variable \"%s\" already exists", fname_dst, varnames_src[vid]);
     } else {
         fname_dst_tmp = malloc(MAXSTRLEN);
-        strncpy(fname_dst_tmp, fname_dst, MAXSTRLEN - 1);
-        if (strlen(fname_dst_tmp) < MAXSTRLEN - 4)
-            strcat(fname_dst_tmp, ".tmp");
-        else
+        if (snprintf(fname_dst_tmp, MAXSTRLEN, "%s.tmp", fname_dst) >= MAXSTRLEN)
             quit("destination too long");
         ncw_create(fname_dst_tmp, NC_CLOBBER | NC_NETCDF4, &ncid_dst);
     }
@@ -375,9 +376,7 @@ int main(int argc, char* argv[])
      * first
      */
     if (fname_dst_tmp == NULL) {
-        int vid;
-
-        varnames_dst = malloc(nvar * sizeof(void*));
+        varnames_dst = malloc((size_t) nvar * sizeof(char*));
         for (vid = 0; vid < nvar; ++vid) {
             varnames_dst[vid] = malloc(strlen(varnames_src[vid]) + strlen(TEMPVARSUF) + 1);
             strcpy(varnames_dst[vid], varnames_src[vid]);
@@ -416,8 +415,10 @@ int main(int argc, char* argv[])
             fflush(stdout);
         }
         ncw_copy_var(ncid_src, varnames_cp[vid], ncid_dst);
-        printf("+\n");
-        fflush(stdout);
+        if (verbose) {
+            printf("+\n");
+            fflush(stdout);
+        }
     }
     /*
      * write the converted variables
@@ -438,23 +439,6 @@ int main(int argc, char* argv[])
             varid_dst = copy_vardef_newtype(ncid_src, varid_src, ncid_dst, varnames_dst[vid], NC_FLOAT);
         else
             ncw_inq_varid(ncid_dst, varnames_dst[vid], &varid_dst);
-#if 0
-        {
-            int natt, i;
-
-            ncw_inq_varnatts(ncid_dst, varid_dst, &natt);
-            for (i = 0; i < natt; ++i) {
-                char attname[NC_MAX_NAME];
-
-                ncw_inq_attname(ncid_dst, varid_dst, i, attname);
-                if (strcmp(attname, "_FillValue") == 0 || strcmp(attname, "valid_min") == 0 || strcmp(attname, "valid_max") == 0 || strcmp(attname, "valid_range") == 0 || strcmp(attname, "scale_factor") == 0 || strcmp(attname, "add_offset") == 0 || strcmp(attname, "missing_value") == 0) {
-                    ncw_del_att(ncid_dst, varid_dst, attname);
-                    i--;
-                    natt--;
-                }
-            }
-        }
-#endif
 
         size = ncw_get_varsize(ncid_src, varid_src);
         if (size <= MAXSIZE) {
@@ -494,7 +478,7 @@ int main(int argc, char* argv[])
             int k;
 
             assert(nk > 0);
-            v = malloc(size / nk * ncw_sizeof(NC_FLOAT));
+            v = malloc(size / (size_t) nk * ncw_sizeof(NC_FLOAT));
             for (k = 0; k < nk; ++k) {
                 ncu_readfield(fname_src, varnames_src[vid], k, -1, -1, nk, v);
                 ncu_writefield((fname_dst_tmp == NULL) ? fname_dst : fname_dst_tmp, varnames_dst[vid], k, -1, -1, nk, v);
@@ -518,11 +502,18 @@ int main(int argc, char* argv[])
     ncw_close(ncid_dst);
 
   finish:
-    if (fname_dst_tmp != NULL)
+    if (fname_dst_tmp != NULL) {
         file_rename(fname_dst_tmp, fname_dst);
+        free(fname_dst_tmp);
+    }
 
     if (exclude != NULL)
         st_destroy(exclude);
+    if (nvar_ex > 0) {
+        for (vid = 0; vid < nvar_ex; ++vid)
+            free(varnames_ex[vid]);
+        free(varnames_ex);
+    }
     if (varnames_dst != varnames_src) {
         for (vid = 0; vid < nvar; ++vid)
             free(varnames_dst[vid]);
