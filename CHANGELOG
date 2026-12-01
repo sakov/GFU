@@ -1,3 +1,8 @@
+v0.48
+  PS 20261201
+  -- REGRID_LL:
+     - Modified to allow processing of multiple variables on the same horisontal
+       grids.
 v0.47
   PS 20261201
   -- REGRID_LL:
@@ -13,8 +18,7 @@ v0.47
        - Cached 2D Delaunay triangulations across consecutive vertical layers
          sharing the same active source mask.
        - **Bug Fixes & Refactoring:**
-       - Fixed `-d 0` so deflation can be explicitly disabled (default `-1`
-         preserves source deflation).
+       - Fixed `-d 0` so deflation can be explicitly disabled.
        - Fixed out-of-bounds `argv` read when `-k <k1>` is passed without
          `<k2>` as the final CLI argument.
        - Added bounds checking on temporary output filenames (`snprintf`) and
