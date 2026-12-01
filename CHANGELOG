@@ -1,6 +1,30 @@
-v0.46
+v0.47
   PS 20261201
-  -- Modified ncave.c:
+  -- REGRID_LL:
+     - **MPI Parallelisation:** Added optional OpenMPI support (`-DMPI`) using
+       lockstep batch streaming across vertical layers (`-d 0` recommended on
+       multiple CPUs), keeping peak memory below 4 GB/slot on high-resolution
+       grids (e.g. `3606 x 4322`) while preserving bit-identical output.
+     - **I/O & Triangulation Optimisation:**
+       - Read source/destination grids once on rank 0 and broadcast via
+         `MPI_Bcast` to reduce parallel filesystem contention.
+       - Kept source and destination NetCDF file handles open across vertical
+         layers (`ncu_readfield_id` / `ncu_writefield_id`).
+       - Cached 2D Delaunay triangulations across consecutive vertical layers
+         sharing the same active source mask.
+       - **Bug Fixes & Refactoring:**
+       - Fixed `-d 0` so deflation can be explicitly disabled (default `-1`
+         preserves source deflation).
+       - Fixed out-of-bounds `argv` read when `-k <k1>` is passed without
+         `<k2>` as the final CLI argument.
+       - Added bounds checking on temporary output filenames (`snprintf`) and
+         guarded empty hemisphere triangulations when combining `-s` and `-t`.
+       - Refactored grid loading (`grid_t` / `read_grid`) and hemisphere
+         projection/interpolation (`hemi_t`) to eliminate duplicated code.
+  
+0.46
+  PS 20261201
+  -- NCAVE:
      - No temporary tile files: Removed tmpdirname, gettilename(), dir_*(), and
        rmentry().
      - Double-precision & NaN-safe accumulation: Accumulates into double* sum
@@ -12,8 +36,9 @@ v0.46
        macros so no brackets get stripped.
 v0.45
   PS 20261130
-  -- Refactored regrid_ll.c and cached triangulations when cycling through
-     layers.
+  -- REGRID_LL:
+     - refactored regrid_ll.c
+     - cached triangulations when cycling through layers
   -- The caching required adding ncu_readfield_id() and ncu_writefield_id()
      to ncutils.c to work with opened netcdf files.
 v0.44

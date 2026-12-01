@@ -1,5 +1,6 @@
 # Set MPI status to MPI to compile with MPI, or leave it empty
 MPISTATUS_NCAVE = MPI
+MPISTATUS_REGRID_LL = MPI
 
 CC = gcc
 CFLAGS = -g  -Wall -pedantic -std=c99 -D_GNU_SOURCE #-O2
@@ -105,7 +106,7 @@ bin:
 	mkdir -p bin
 
 bin/regrid_ll: Makefile $(SRC_REGRID_LL) $(HDR_REGRID_LL)
-	$(CC) $(CFLAGS) $(INCS) -o $@ $(SRC_REGRID_LL) $(LIBNN) $(LIBS)
+	$(CC$(MPISTATUS_REGRID_LL)) $(CFLAGS$(MPISTATUS_REGRID_LL)) $(CFLAGS) $(INCS) -o $@ $(SRC_REGRID_LL) $(LIBNN) $(LIBS)
 
 bin/nccat: Makefile $(SRC_NCCAT) $(HDR_NCCAT)
 	$(CC) $(CFLAGS) $(INCS) -o $@ $(SRC_NCCAT) $(LIBS)
@@ -129,4 +130,11 @@ tar:
 	make clean; cd ..; tar -czvf gfu-v$(VERSION).tar.gz gfu; echo "  ->../gfu-v$(VERSION).tar.gz"
 
 indent:
-			indent -T delaunay -T nc_type -T nctype2str -T field -T int8_t -T int16_t -T int32_t -T int64_t -T uint16_t -T uint8_t -T uin16_t -T uin32_t -T uint64_t -T size_t -T stringtable -T ncu_val */*.[ch]; rm -f */*.[ch]~
+	@for f in */*.[ch]; do \
+		indent -T delaunay -T nc_type -T nctype2str -T field -T int8_t -T int16_t -T int32_t -T int64_t -T uint16_t -T uint8_t -T uin16_t -T uin32_t -T uint64_t -T size_t -T stringtable -T ncu_val -T grid_t -T hemi_t "$$f" -o "$$f.ind"; \
+		if cmp -s "$$f" "$$f.ind"; then \
+			rm -f "$$f.ind"; \
+		else \
+			mv "$$f.ind" "$$f"; \
+		fi; \
+	done
