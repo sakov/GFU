@@ -29,10 +29,6 @@
 #define NINC 10
 #define VERBOSE 0
 
-#define IDX0 0
-#define IDX1 1
-#define IDX2 2
-
 /**
  */
 static void usage(int status)
@@ -58,7 +54,7 @@ static void parse_commandline(int argc, char* argv[], int* nvar, char*** vars, i
     if (argc == 1)
         usage(0);
 
-    if (argc == 2 && argv[IDX1][IDX0] == '-' && argv[IDX1][IDX1] == 'v' && argv[IDX1][IDX2] == '\0') {
+    if (argc == 2 && argv[1][0] == '-' && argv[1][1] == 'v' && argv[1][2] == '\0') {
         printf("  %s v%s\n", PROGRAM_NAME, PROGRAM_VERSION);
         printf("  GFU v%s\n", VERSION);
         exit(0);
@@ -66,44 +62,44 @@ static void parse_commandline(int argc, char* argv[], int* nvar, char*** vars, i
 
     i = 1;
     while (i < argc) {
-        if (argv[i][IDX0] != '-')
+        if (argv[i][0] != '-')
             usage(1);
-        if (argv[i][IDX1] == 'v' && argv[i][IDX2] == '\0') {
+        if (argv[i][1] == 'v' && argv[i][2] == '\0') {
             i++;
-            while (i < argc && argv[i][IDX0] != '-') {
+            while (i < argc && argv[i][0] != '-') {
                 if (*nvar % NINC == 0)
                     *vars = realloc(*vars, (size_t) (*nvar + NINC) * sizeof(void*));
                 (*vars)[*nvar] = strdup(argv[i]);
                 (*nvar)++;
                 i++;
             }
-        } else if (argv[i][IDX1] == 'd' && argv[i][IDX2] == '\0') {
+        } else if (argv[i][1] == 'd' && argv[i][2] == '\0') {
             i++;
-            while (i < argc && argv[i][IDX0] != '-') {
+            while (i < argc && argv[i][0] != '-') {
                 if (*ndim % NINC == 0)
                     *dims = realloc(*dims, (size_t) (*ndim + NINC) * sizeof(void*));
                 (*dims)[*ndim] = argv[i];
                 (*ndim)++;
                 i++;
             }
-        } else if (argv[i][IDX1] == 'i' && argv[i][IDX2] == '\0') {
+        } else if (argv[i][1] == 'i' && argv[i][2] == '\0') {
             i++;
-            while (i < argc && argv[i][IDX0] != '-') {
+            while (i < argc && argv[i][0] != '-') {
                 if (*nsrc % NINC == 0)
                     *srcs = realloc(*srcs, (size_t) (*nsrc + NINC) * sizeof(void*));
                 (*srcs)[*nsrc] = argv[i];
                 (*nsrc)++;
                 i++;
             }
-        } else if (argv[i][IDX1] == 'o' && argv[i][IDX2] == '\0') {
+        } else if (argv[i][1] == 'o' && argv[i][2] == '\0') {
             i++;
-            if (i >= argc || argv[i][IDX0] == '-')
+            if (i >= argc || argv[i][0] == '-')
                 quit("no output file specified after \"-o\"");
             *dst = argv[i];
             i++;
-        } else if (argv[i][IDX1] == 'V' && argv[i][IDX2] == '\0') {
+        } else if (argv[i][1] == 'V' && argv[i][2] == '\0') {
             i++;
-            if (i >= argc || argv[i][IDX0] == '-')
+            if (i >= argc || argv[i][0] == '-')
                 quit("no verbosity level specified after \"-V\"");
             if (!str2int(argv[i], verbose))
                 quit("could not convert \"%s\" to int", argv[i]);
@@ -195,18 +191,18 @@ int main(int argc, char** argv)
     for (sid = 0; sid < nsrc; ++sid)
         ncw_open(srcs[sid], NC_NOWRITE, &ncids_src[sid]);
     for (i = 0; i < ndim_force; ++i)
-        if (!ncw_dim_exists(ncids_src[IDX0], dims_force[i]))
-            quit("%s: no dimension \"%s\"", srcs[IDX0], dims_force[i]);
+        if (!ncw_dim_exists(ncids_src[0], dims_force[i]))
+            quit("%s: no dimension \"%s\"", srcs[0], dims_force[i]);
 
     if (nvar == 0) {
-        ncw_inq_nvars(ncids_src[IDX0], &nvar);
+        ncw_inq_nvars(ncids_src[0], &nvar);
         if (nvar == 0)
-            quit("%s: no variables found", srcs[IDX0]);
+            quit("%s: no variables found", srcs[0]);
         vars = malloc((size_t) nvar * sizeof(void*));
         for (vid = 0; vid < nvar; ++vid) {
             char varname[NC_MAX_NAME];
 
-            ncw_inq_varname(ncids_src[IDX0], vid, varname);
+            ncw_inq_varname(ncids_src[0], vid, varname);
             vars[vid] = strdup(varname);
         }
     }
@@ -265,7 +261,7 @@ int main(int argc, char** argv)
         did_merge = -1;
         for (did = 0; did < ndim; ++did) {
             for (sid = 1; sid < nsrc; ++sid) {
-                if (dimlens_src[sid][did] != dimlens_src[IDX0][did]) {
+                if (dimlens_src[sid][did] != dimlens_src[0][did]) {
                     if (did_merge < 0)
                         did_merge = did;
                     else if (did != did_merge)
@@ -274,11 +270,11 @@ int main(int argc, char** argv)
             }
         }
 
-        ncw_inq_vardimid(ncids_src[IDX0], varids_src[IDX0], dimids_src);
+        ncw_inq_vardimid(ncids_src[0], varids_src[0], dimids_src);
         for (i = 0; i < ndim_force; ++i) {
             int dimid_force;
 
-            ncw_inq_dimid(ncids_src[IDX0], dims_force[i], &dimid_force);
+            ncw_inq_dimid(ncids_src[0], dims_force[i], &dimid_force);
             for (did = 0; did < ndim; ++did) {
                 if (dimid_force == dimids_src[did]) {
                     if (did_merge < 0)
@@ -286,7 +282,7 @@ int main(int argc, char** argv)
                     else if (did != did_merge) {
                         char dimname[NC_MAX_NAME];
 
-                        ncw_inq_dimname(ncids_src[IDX0], dimids_src[did_merge], dimname);
+                        ncw_inq_dimname(ncids_src[0], dimids_src[did_merge], dimname);
                         quit("can not merge variable \"%s\" on more than one dimension (\"%s\" and \"%s\")", vars[vid], dims_force[i], dimname);
                     }
                 }
@@ -297,14 +293,14 @@ int main(int argc, char** argv)
          * set dimensions
          */
         for (did = 0; did < ndim; ++did)
-            dimlens_dst[did] = dimlens_src[IDX0][did];
+            dimlens_dst[did] = dimlens_src[0][did];
         if (did_merge >= 0)
             for (sid = 1; sid < nsrc; ++sid)
                 dimlens_dst[did_merge] += dimlens_src[sid][did_merge];
         for (did = 0; did < ndim; ++did) {
             char dimname[NC_MAX_NAME];
 
-            ncw_inq_dimname(ncids_src[IDX0], dimids_src[did], dimname);
+            ncw_inq_dimname(ncids_src[0], dimids_src[did], dimname);
             if (ncw_dim_exists(ncid_dst, dimname)) {
                 ncw_check_dimlen(ncid_dst, dimname, dimlens_dst[did]);
                 ncw_inq_dimid(ncid_dst, dimname, &dimids_dst[did]);
@@ -316,13 +312,13 @@ int main(int argc, char** argv)
             for (did = 0; did < ndim; ++did) {
                 char dimname[NC_MAX_NAME];
 
-                ncw_inq_dimname(ncids_src[IDX0], dimids_src[did], dimname);
+                ncw_inq_dimname(ncids_src[0], dimids_src[did], dimname);
                 printf("%s%s%s", (did == 0) ? "(" : ", ", dimname, (did == ndim - 1) ? ")" : "");
             }
             if (did_merge >= 0) {
                 char dimname[NC_MAX_NAME];
 
-                ncw_inq_dimname(ncids_src[IDX0], dimids_src[did_merge], dimname);
+                ncw_inq_dimname(ncids_src[0], dimids_src[did_merge], dimname);
                 printf(" - merged by \"%s\"", dimname);
                 if (verbose > 1) {
                     for (sid = 0; sid < nsrc; ++sid)
@@ -335,31 +331,31 @@ int main(int argc, char** argv)
         /*
          * (1) copy variable definition
          */
-        ncw_inq_vartype(ncids_src[IDX0], varids_src[IDX0], &nctype);
+        ncw_inq_vartype(ncids_src[0], varids_src[0], &nctype);
         ncw_def_var(ncid_dst, vars[vid], nctype, ndim, dimids_dst, &varid_dst);
-        ncw_copy_atts(ncids_src[IDX0], varids_src[IDX0], ncid_dst, varid_dst);
+        ncw_copy_atts(ncids_src[0], varids_src[0], ncid_dst, varid_dst);
         ncw_enddef(ncid_dst);
         /*
          * (2) copy variable data
          */
         typesize = ncw_sizeof(nctype);
-        vlen_dst = dimlens_dst[IDX0];
+        vlen_dst = dimlens_dst[0];
         for (did = 1; did < ndim; ++did)
             vlen_dst *= dimlens_dst[did];
         v_dst = malloc(vlen_dst * typesize);
         if (did_merge < 0) {
-            ncw_get_var(ncids_src[IDX0], varids_src[IDX0], v_dst);
+            ncw_get_var(ncids_src[0], varids_src[0], v_dst);
             ncw_put_var(ncid_dst, varid_dst, v_dst);
             ncw_redef(ncid_dst);
             goto nextvar;
         }
-        istime = varistime(ncids_src[IDX0], varids_src[IDX0]);
+        istime = varistime(ncids_src[0], varids_src[0]);
         if (istime) {
             size_t attlen;
 
-            ncw_inq_attlen(ncids_src[IDX0], varids_src[IDX0], "units", &attlen);
+            ncw_inq_attlen(ncids_src[0], varids_src[0], "units", &attlen);
             assert(attlen < MAXSTRLEN);
-            ncw_get_att_text(ncids_src[IDX0], varids_src[IDX0], "units", tunits0);
+            ncw_get_att_text(ncids_src[0], varids_src[0], "units", tunits0);
             tunits0[attlen] = '\0';
         }
         /*

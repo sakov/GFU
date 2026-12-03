@@ -36,10 +36,6 @@
 #define MAXSIZE (1024 * 1024 * 256)
 #define TEMPVARSUF "_d2f_tmp"
 
-#define IDX0 0
-#define IDX1 1
-#define IDX2 2
-
 int verbose = VERBOSE_DEF;
 
 /**
@@ -70,7 +66,7 @@ static void parse_commandline(int argc, char* argv[], char** fname_src, char** f
     if (argc == 1)
         usage(0);
 
-    if (argc == 2 && argv[IDX1][IDX0] == '-' && argv[IDX1][IDX1] == 'v' && argv[IDX1][IDX2] == '\0') {
+    if (argc == 2 && argv[1][0] == '-' && argv[1][1] == 'v' && argv[1][2] == '\0') {
         printf("  %s v%s\n", PROGRAM_NAME, PROGRAM_VERSION);
         printf("  GFU v%s\n", VERSION);
         exit(0);
@@ -78,25 +74,25 @@ static void parse_commandline(int argc, char* argv[], char** fname_src, char** f
 
     i = 1;
     while (i < argc) {
-        if (argv[i][IDX0] != '-') {
+        if (argv[i][0] != '-') {
             printf("  error: argument \"%s\" does not follow usage\n", argv[i]);
             usage(1);
         }
         if (strcmp(argv[i], "-i") == 0) {
             i++;
-            if (i == argc || argv[i][IDX0] == '-')
+            if (i == argc || argv[i][0] == '-')
                 quit("no file name found after \"-i\"");
             *fname_src = argv[i++];
         } else if (strcmp(argv[i], "-o") == 0) {
             i++;
-            if (i == argc || argv[i][IDX0] == '-')
+            if (i == argc || argv[i][0] == '-')
                 quit("no file name found after \"-o\"");
             *fname_dst = argv[i++];
         } else if (strcmp(argv[i], "-v") == 0) {
             i++;
-            if (i >= argc || argv[i][IDX0] == '-')
+            if (i >= argc || argv[i][0] == '-')
                 quit("no variable specified after \"-v\"");
-            while (i < argc && argv[i][IDX0] != '-') {
+            while (i < argc && argv[i][0] != '-') {
                 if (*nvar % NVAR_INC == 0)
                     *vars = realloc(*vars, (size_t) (*nvar + NVAR_INC) * sizeof(char*));
                 (*vars)[*nvar] = strdup(argv[i++]);
@@ -104,9 +100,9 @@ static void parse_commandline(int argc, char* argv[], char** fname_src, char** f
             }
         } else if (strcmp(argv[i], "-x") == 0) {
             i++;
-            if (i >= argc || argv[i][IDX0] == '-')
+            if (i >= argc || argv[i][0] == '-')
                 quit("no variable specified after \"-x\"");
-            while (i < argc && argv[i][IDX0] != '-') {
+            while (i < argc && argv[i][0] != '-') {
                 if (*nvar_ex % NVAR_INC == 0)
                     *vars_ex = realloc(*vars_ex, (size_t) (*nvar_ex + NVAR_INC) * sizeof(char*));
                 (*vars_ex)[*nvar_ex] = strdup(argv[i++]);

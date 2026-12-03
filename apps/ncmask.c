@@ -39,10 +39,6 @@
 
 #define MAXNDIMS 4
 
-#define IDX0 0
-#define IDX1 1
-#define IDX2 2
-
 int verbose = VERBOSE_DEF;
 
 /**
@@ -68,7 +64,7 @@ static void parse_commandline(int argc, char* argv[], char** fname, int* nvar, c
     if (argc == 1)
         usage(0);
 
-    if (argc == 2 && argv[IDX1][IDX0] == '-' && argv[IDX1][IDX1] == 'v' && argv[IDX1][IDX2] == '\0') {
+    if (argc == 2 && argv[1][0] == '-' && argv[1][1] == 'v' && argv[1][2] == '\0') {
         printf("  %s v%s\n", PROGRAM_NAME, PROGRAM_VERSION);
         printf("  GFU v%s\n", VERSION);
         exit(0);
@@ -76,31 +72,31 @@ static void parse_commandline(int argc, char* argv[], char** fname, int* nvar, c
 
     i = 1;
     while (i < argc) {
-        if (argv[i][IDX0] == '-') {
-            if (argv[i][IDX1] == 'v' && argv[i][IDX2] == '\0') {
+        if (argv[i][0] == '-') {
+            if (argv[i][1] == 'v' && argv[i][2] == '\0') {
                 i++;
-                if (i == argc || argv[i][IDX0] == '-')
+                if (i == argc || argv[i][0] == '-')
                     quit("no verbosity level specified after \"-v\"");
                 if (!str2int(argv[i], &verbose))
                     quit("could not convert \"%s\" to int", argv[i]);
                 i++;
-            } else if (argv[i][IDX1] == 'm' && argv[i][IDX2] == '\0') {
+            } else if (argv[i][1] == 'm' && argv[i][2] == '\0') {
                 i++;
-                if (i >= argc || argv[i][IDX0] == '-')
+                if (i >= argc || argv[i][0] == '-')
                     quit("no mask file name specified after \"-m\"");
                 if (*mfname != NULL)
                     quit("-m: mask file name already specified");
                 *mfname = argv[i++];
-                if (i >= argc || argv[i][IDX0] == '-')
+                if (i >= argc || argv[i][0] == '-')
                     quit("no mask variable name specified after \"-m\"");
                 *mvarname = argv[i++];
             } else
                 quit("unknown option \"%s\"", argv[i]);
         } else if (*fname == NULL) {
             *fname = argv[i++];
-            if (i == argc || argv[i][IDX0] == '-')
+            if (i == argc || argv[i][0] == '-')
                 quit("no variable name specified");
-            while (i < argc && argv[i][IDX0] != '-') {
+            while (i < argc && argv[i][0] != '-') {
                 if (*nvar % NVAR_INC == 0)
                     *vars = realloc(*vars, (size_t) (*nvar + NVAR_INC) * sizeof(char*));
                 (*vars)[*nvar] = argv[i++];
@@ -214,25 +210,25 @@ int main(int argc, char* argv[])
             if (dimlens[i] > 1)
                 dimids_essential[ndims_essential++] = i;
         if (ndims_essential == 4) {
-            nr = (int) dimlens[IDX0];
-            nk = (int) dimlens[IDX1];
-            nj = (int) dimlens[IDX2];
+            nr = (int) dimlens[0];
+            nk = (int) dimlens[1];
+            nj = (int) dimlens[2];
             ni = (int) dimlens[3];
             if (verbose > 1) {
                 printf("    %d records\n", nr);
                 printf("    %d layers\n", nk);
             }
         } else if (ndims_essential == 3) {
-            nk = (int) dimlens[dimids_essential[IDX0]];
-            nj = (int) dimlens[dimids_essential[IDX1]];
-            ni = (int) dimlens[dimids_essential[IDX2]];
+            nk = (int) dimlens[dimids_essential[0]];
+            nj = (int) dimlens[dimids_essential[1]];
+            ni = (int) dimlens[dimids_essential[2]];
             if (verbose > 1)
                 printf("    %d layers\n", nk);
         } else if (ndims_essential == 2) {
-            nj = (int) dimlens[dimids_essential[IDX0]];
-            ni = (int) dimlens[dimids_essential[IDX1]];
+            nj = (int) dimlens[dimids_essential[0]];
+            ni = (int) dimlens[dimids_essential[1]];
         } else if (ndims_essential == 1) {
-            ni = (int) dimlens[dimids_essential[IDX0]];
+            ni = (int) dimlens[dimids_essential[0]];
         }
 
         if (msize != (size_t) ni * (size_t) nj)
@@ -285,19 +281,19 @@ int main(int argc, char* argv[])
                 size_t count[MAXNDIMS] = { 1, 1, 1, 1 };
 
                 if (ndims_essential == 4) {
-                    start[IDX0] = (size_t) r;
-                    start[IDX1] = (size_t) k;
-                    count[IDX2] = (size_t) nj;
+                    start[0] = (size_t) r;
+                    start[1] = (size_t) k;
+                    count[2] = (size_t) nj;
                     count[3] = (size_t) ni;
                 } else if (ndims_essential == 3) {
-                    start[dimids_essential[IDX0]] = (size_t) k;
-                    count[dimids_essential[IDX1]] = (size_t) nj;
-                    count[dimids_essential[IDX2]] = (size_t) ni;
+                    start[dimids_essential[0]] = (size_t) k;
+                    count[dimids_essential[1]] = (size_t) nj;
+                    count[dimids_essential[2]] = (size_t) ni;
                 } else if (ndims_essential == 2) {
-                    count[dimids_essential[IDX0]] = (size_t) nj;
-                    count[dimids_essential[IDX1]] = (size_t) ni;
+                    count[dimids_essential[0]] = (size_t) nj;
+                    count[dimids_essential[1]] = (size_t) ni;
                 } else if (ndims_essential == 1) {
-                    count[dimids_essential[IDX0]] = (size_t) ni;
+                    count[dimids_essential[0]] = (size_t) ni;
                 }
 
                 ncw_get_vara(ncid, varid, start, count, v);
@@ -313,7 +309,7 @@ int main(int argc, char* argv[])
                             else if (fill == FILL_NAN)
                                 vv[i] = NAN;
                             else if (fill == FILL_FILLVALUE)
-                                vv[i] = ((double*) fillvalue)[IDX0];
+                                vv[i] = ((double*) fillvalue)[0];
                         }
                     }
                 } else if (vtype == NC_FLOAT) {
@@ -328,7 +324,7 @@ int main(int argc, char* argv[])
                             else if (fill == FILL_NAN)
                                 vv[i] = NAN;
                             else if (fill == FILL_FILLVALUE)
-                                vv[i] = ((float*) fillvalue)[IDX0];
+                                vv[i] = ((float*) fillvalue)[0];
                         }
                     }
                 } else if (ncw_sizeof(vtype) == 1) {
@@ -338,7 +334,7 @@ int main(int argc, char* argv[])
                         int nvalid = (masktype == MASKTYPE_BINARY && mask[i] != 0) ? nk : mask[i];
 
                         if (nvalid <= k)
-                            vv[i] = (fill == FILL_FILLVALUE) ? ((int8_t*) fillvalue)[IDX0] : (int8_t) zerovalue;
+                            vv[i] = (fill == FILL_FILLVALUE) ? ((int8_t*) fillvalue)[0] : (int8_t) zerovalue;
                     }
                 } else if (ncw_sizeof(vtype) == 2) {
                     int16_t* vv = (int16_t*) v;
@@ -347,7 +343,7 @@ int main(int argc, char* argv[])
                         int nvalid = (masktype == MASKTYPE_BINARY && mask[i] != 0) ? nk : mask[i];
 
                         if (nvalid <= k)
-                            vv[i] = (fill == FILL_FILLVALUE) ? ((int16_t*) fillvalue)[IDX0] : (int16_t) zerovalue;
+                            vv[i] = (fill == FILL_FILLVALUE) ? ((int16_t*) fillvalue)[0] : (int16_t) zerovalue;
                     }
                 } else if (ncw_sizeof(vtype) == 4) {
                     int32_t* vv = (int32_t*) v;
@@ -356,7 +352,7 @@ int main(int argc, char* argv[])
                         int nvalid = (masktype == MASKTYPE_BINARY && mask[i] != 0) ? nk : mask[i];
 
                         if (nvalid <= k)
-                            vv[i] = (fill == FILL_FILLVALUE) ? ((int32_t*) fillvalue)[IDX0] : (int32_t) zerovalue;
+                            vv[i] = (fill == FILL_FILLVALUE) ? ((int32_t*) fillvalue)[0] : (int32_t) zerovalue;
                     }
                 } else if (ncw_sizeof(vtype) == 8) {
                     int64_t* vv = (int64_t*) v;
@@ -365,7 +361,7 @@ int main(int argc, char* argv[])
                         int nvalid = (masktype == MASKTYPE_BINARY && mask[i] != 0) ? nk : mask[i];
 
                         if (nvalid <= k)
-                            vv[i] = (fill == FILL_FILLVALUE) ? ((int64_t*) fillvalue)[IDX0] : (int64_t) zerovalue;
+                            vv[i] = (fill == FILL_FILLVALUE) ? ((int64_t*) fillvalue)[0] : (int64_t) zerovalue;
                     }
                 }
                 ncw_put_vara(ncid, varid, start, count, v);
