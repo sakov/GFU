@@ -34,9 +34,9 @@
 #define MASKTYPE_BINARY 1
 #define MASKTYPE_NLAYERS 2
 
-int verbose = VERBOSE_DEF;
-int strict = 0;
-int doave = 0;
+static int verbose = VERBOSE_DEF;
+static int strict = 0;
+static int doave = 0;
 
 /**
  */

@@ -1,3 +1,7 @@
+v0.52
+  PS 20261204
+  -- Defined every global variable in apps/*.c as static.
+  -- Eliminated distribute.[ch] (no longer used).
 v0.51
   PS 20261204
   -- NCMASK:
@@ -48,7 +52,6 @@ v0.47
          guarded empty hemisphere triangulations when combining `-s` and `-t`.
        - Refactored grid loading (`grid_t` / `read_grid`) and hemisphere
          projection/interpolation (`hemi_t`) to eliminate duplicated code.
-  
 0.46
   PS 20261201
   -- NCAVE:

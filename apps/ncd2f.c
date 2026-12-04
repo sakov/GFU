@@ -36,7 +36,7 @@
 #define MAXSIZE (1024 * 1024 * 256)
 #define TEMPVARSUF "_d2f_tmp"
 
-int verbose = VERBOSE_DEF;
+static int verbose = VERBOSE_DEF;
 
 /**
  */

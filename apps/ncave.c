@@ -32,18 +32,18 @@
 #include "utils.h"
 
 #define PROGRAM_NAME "ncave"
-#define PROGRAM_VERSION "0.08"
+#define PROGRAM_VERSION "0.09"
 
 #define NSRC_INC 10
 #define NVAR_INC 10
 #define NFIELD_INC 100
 #define MAX_OPEN_SRCS 512
 
-int verbose = 0;
-int force = 0;
-int copytherest = 0;
-int strict = 0;
-int deflate = -1;
+static int verbose = 0;
+static int force = 0;
+static int copytherest = 0;
+static int strict = 0;
+static int deflate = -1;
 
 int nprocesses = 1;
 int rank = 0;

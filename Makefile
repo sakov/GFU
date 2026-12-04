@@ -51,12 +51,10 @@ common/version.h
 SRC_NCAVE =\
 apps/ncave.c\
 common/utils.c\
-common/distribute.c\
 common/ncutils.c\
 common/ncw.c
 
 HDR_NCAVE =\
-common/distribute.h\
 common/ncw.h\
 common/ncutils.h\
 common/version.h\

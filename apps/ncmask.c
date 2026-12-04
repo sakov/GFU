@@ -41,7 +41,7 @@
 
 #define MAXNDIMS 4
 
-int verbose = VERBOSE_DEF;
+static int verbose = VERBOSE_DEF;
 
 /**
  */
