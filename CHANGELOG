@@ -1,3 +1,19 @@
+v0.50
+  PS 20261204
+  -- NCAVE:
+     - Staggered input file read order across MPI ranks (`(j + rank) % nsrc`)
+       and capped NetCDF-4 chunk cache size (`1 MB`) to avoid parallel
+       filesystem contention and memory bloat on large grids (e.g.
+       `3606 x 4322`).
+     - Added `-d <level>` to control output deflation level (`-d 0` disables
+       compression and is recommended on multiple CPUs; default preserves source
+       deflation).
+     - Added `-s` for strict averaging (aborts and reports `(i, j)` coordinates
+       if valid/missing masks disagree across input files; default skips missing
+       values).
+     - Enabled averaging of 0D scalar and 1D vector variables when explicitly
+       listed after `-a` (while still copying them from the first input file by
+       default).
 v0.49
   PS 20261201
   -- NCCAT, NCD2F, NCMINMAX, NCMASK: multiple fixes.

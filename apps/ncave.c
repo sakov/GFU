@@ -32,7 +32,7 @@
 #include "utils.h"
 
 #define PROGRAM_NAME "ncave"
-#define PROGRAM_VERSION "0.07"
+#define PROGRAM_VERSION "0.08"
 
 #define NSRC_INC 10
 #define NVAR_INC 10
@@ -42,6 +42,8 @@
 int verbose = 0;
 int force = 0;
 int copytherest = 0;
+int strict = 0;
+int deflate = -1;
 
 int nprocesses = 1;
 int rank = 0;
@@ -73,9 +75,9 @@ static void printlog(const char* format, ...)
 static void usage(int exitstatus)
 {
 #if defined(MPI)
-    printf("  Usage: [mpirun -np <ncpu>] ncave [-a <var> [...]] [-c [<var> [...]]] -i <src> [...] -o <dst> [-f] [-v]\n");
+    printf("  Usage: [mpirun -np <ncpu>] ncave [-a <var> [...]] [-c [<var> [...]]] -i <src> [...] -o <dst>  [-d <level>] [-f] [-s] [-v]\n");
 #else
-    printf("  Usage: ncave [-a <var> [...]] [-c [<var> [...]]] -i <src> [...] -o <dst> [-f] [-v]\n");
+    printf("  Usage: ncave [-a <var> [...]] [-c [<var> [...]]] -i <src> [...] -o <dst> [-f] [-s] [-v]\n");
 #endif
     printf("         ncave -v\n");
     printf("  Parameters:\n");
@@ -83,13 +85,18 @@ static void usage(int exitstatus)
     printf("                      2 or more dimensions)\n");
     printf("    -c <var> [...] -- variables to be copied from the first input file\n");
     printf("    -c             -- copy all non-averaged variables from the first input file\n");
-    printf("    -i <src> [...] -- list of input files\n");
+    printf("    -i <src> [...] -- input files\n");
+    printf("    -d <level>     -- deflation level (default = as in source)\n");
     printf("    -o <dst>       -- output file\n");
     printf("    -f             -- overwrite destination if exists\n");
+    printf("    -s             -- strict averaging (abort on valid/missing mask mismatch)\n");
     printf("    -v             -- verbose/version\n");
-    printf("  Note: 0- or 1-dimensional variables can be copied only (and are copied\n");
-    printf("        by default from the first input file)\n");
+    printf("  Note: 0- or 1-dimensional variables are copied from the first input file\n");
+    printf("        by default, unless explicitly listed after \"-a\"\n");
     printf("  Note: for best efficiency the inputs should be chunked by layers\n");
+#if defined(MPI)
+    printf("  Note: \"-d 0\" recommended when run on multiple CPUs\n");
+#endif
     exit(exitstatus);
 }
 
@@ -116,6 +123,9 @@ static void parse_commandline(int argc, char* argv[], int* nsrc, char*** srcs, c
                 i++;
             } else if (argv[i][1] == 'f' && argv[i][2] == '\0') {
                 force = 1;
+                i++;
+            } else if (argv[i][1] == 's' && argv[i][2] == '\0') {
+                strict = 1;
                 i++;
             } else if (argv[i][1] == 'a' && argv[i][2] == '\0') {
                 i++;
@@ -155,6 +165,13 @@ static void parse_commandline(int argc, char* argv[], int* nsrc, char*** srcs, c
                 if (i >= argc || argv[i][0] == '-')
                     quit("no output file specified after \"-o\"");
                 *dst = argv[i];
+                i++;
+            } else if (argv[i][1] == 'd' && argv[i][2] == '\0') {
+                i++;
+                if (i >= argc || argv[i][0] == '-')
+                    quit("no deflation level specified after \"-d\"");
+                if (!str2int(argv[i], &deflate))
+                    quit("could not convert \"%s\" to int", argv[i]);
                 i++;
             } else {
                 printf("  ncave: ERROR: unknown option \"%s\"\n", argv[i]);
@@ -260,8 +277,6 @@ static void getcvars(char* fname, int nvar, char** vars, int* ncvar, char*** cva
     ncw_close(ncid);
 }
 
-/**
- */
 static void getfields(char* fname, int nvar, char** vars, int* nfield, field** fields)
 {
     int ncid;
@@ -284,15 +299,23 @@ static void getfields(char* fname, int nvar, char** vars, int* nfield, field** f
                 break;
         nd = ndim - i;
 
-        if (nd <= 2) {
+        if (nd < 2) {
             field* f;
 
-            if (nd < 2) {
-                if (verbose)
-                    printlog("    warning: %s: %d-dimensional variable: can be copied only (-c option); skipped\n", vars[v], nd);
-                vars[v][0] = 0; /* mark as bad */
-                continue;
-            }
+            if (*nfield % NFIELD_INC == 0)
+                *fields = realloc(*fields, (*nfield + NFIELD_INC) * sizeof(field));
+            f = &(*fields)[*nfield];
+            f->fid = *nfield;
+            f->varname = vars[v];
+            f->ni = 0;
+            f->nj = 0;
+            f->nk = -1;
+            f->k = 0;
+            f->n = ncw_get_varsize(ncid, varid);
+            (*nfield)++;
+        } else if (nd == 2) {
+            field* f;
+
             if (*nfield % NFIELD_INC == 0)
                 *fields = realloc(*fields, (*nfield + NFIELD_INC) * sizeof(field));
             f = &(*fields)[*nfield];
@@ -326,43 +349,85 @@ static void getfields(char* fname, int nvar, char** vars, int* nfield, field** f
     ncw_close(ncid);
 }
 
-/** Reads one horizontal field `f` across all `nsrc` input files, verifies
- * that every file has the exact same valid/missing mask as `srcs[0]`,
- * accumulates in double precision, and writes the mean into `vout`.
+/**
  */
-static void average_field(field* f, int nsrc, char** srcs, int* src_ncids, float* vin, double* sum, float* vout)
+static void write_var_0d1d(int ncid, int varid, size_t n, float* v)
+{
+    size_t i;
+
+    if (ncw_att_exists(ncid, varid, "add_offset")) {
+        float add_offset;
+
+        ncw_get_att_float(ncid, varid, "add_offset", &add_offset);
+        for (i = 0; i < n; ++i)
+            v[i] -= add_offset;
+    }
+    if (ncw_att_exists(ncid, varid, "scale_factor")) {
+        float scale_factor;
+
+        ncw_get_att_float(ncid, varid, "scale_factor", &scale_factor);
+        for (i = 0; i < n; ++i)
+            v[i] /= scale_factor;
+    }
+    if (ncw_att_exists2(ncid, varid, "_FillValue")) {
+        float fillval;
+
+        ncw_get_att_float(ncid, varid, "_FillValue", &fillval);
+        for (i = 0; i < n; ++i)
+            if (isnan(v[i]))
+                v[i] = fillval;
+    }
+    ncw_put_var_float(ncid, varid, v);
+}
+
+static void average_field(field* f, int nsrc, char** srcs, float* vin, double* sum, int* cnt, float* vout)
 {
     int j;
     size_t ij;
 
-    for (j = 0; j < nsrc; ++j) {
-        if (src_ncids != NULL) {
-            int varid;
+    memset(sum, 0, f->n * sizeof(double));
+    memset(cnt, 0, f->n * sizeof(int));
 
-            ncw_inq_varid(src_ncids[j], f->varname, &varid);
-            ncu_readfield_id(src_ncids[j], srcs[j], f->varname, varid, f->k, f->ni, f->nj, f->nk, vin);
+    for (j = 0; j < nsrc; ++j) {
+        int j_idx = (j + rank) % nsrc;
+
+        if (f->nk < 0) {
+            int ncid, varid;
+
+            ncw_open(srcs[j_idx], NC_NOWRITE, &ncid);
+            ncw_inq_varid(ncid, f->varname, &varid);
+            ncu_readvarfloat(ncid, varid, f->n, vin);
+            ncw_close(ncid);
         } else {
-            ncu_readfield(srcs[j], f->varname, f->k, f->ni, f->nj, f->nk, vin);
+            ncu_readfield(srcs[j_idx], f->varname, f->k, f->ni, f->nj, f->nk, vin);
         }
 
-        if (j == 0) {
-            for (ij = 0; ij < f->n; ++ij)
-                sum[ij] = (double) vin[ij];
-        } else {
-            for (ij = 0; ij < f->n; ++ij) {
-                int valid0 = isfinite(sum[ij]);
-                int validj = isfinite(vin[ij]);
+        for (ij = 0; ij < f->n; ++ij) {
+            int validj = isfinite(vin[ij]);
 
-                if (valid0 != validj)
-                    quit("%s: %s (k = %d): mask mismatch at element %zu compared to \"%s\"", srcs[j], f->varname, f->k, ij, srcs[0]);
-                if (valid0)
-                    sum[ij] += (double) vin[ij];
+            if (strict && j > 0) {
+                int valid0 = (cnt[ij] > 0);
+
+                if (valid0 != validj) {
+                    if (f->ni > 0) {
+                        int i_idx = (int) (ij % (size_t) f->ni);
+                        int j_idx_cell = (int) (ij / (size_t) f->ni);
+
+                        quit("%s: %s (k = %d): mask mismatch at (%d, %d) (element %zu) compared to \"%s\"", srcs[j_idx], f->varname, f->k, i_idx, j_idx_cell, ij, srcs[rank % nsrc]);
+                    } else {
+                        quit("%s: %s: mask mismatch at element %zu compared to \"%s\"", srcs[j_idx], f->varname, ij, srcs[rank % nsrc]);
+                    }
+                }
+            }
+            if (validj) {
+                sum[ij] += (double) vin[ij];
+                cnt[ij]++;
             }
         }
     }
 
     for (ij = 0; ij < f->n; ++ij)
-        vout[ij] = (float) (sum[ij] / (double) nsrc);
+        vout[ij] = (cnt[ij] > 0) ? (float) (sum[ij] / (double) cnt[ij]) : NAN;
 }
 
 /**
@@ -395,6 +460,7 @@ int main(int argc, char* argv[])
     MPI_Comm_size(MPI_COMM_WORLD, &nprocesses);
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
 #endif
+    nc_set_chunk_cache(1024 * 1024, 101, 0.75);
 
     if (rank == 0 && file_exists(dst) && !force)
         quit("destination \"%s\" exists", dst);
@@ -451,7 +517,7 @@ int main(int argc, char* argv[])
 
     getfields(srcs[0], nvar, vars, &nfield, &fields);
     if (verbose)
-        printlog("  %d field(s)\n", nfield);
+        printlog("  %d field%s\n", nfield, (nfield > 1) ? "s" : "");
 
     /*
      * create destination file and copy definitions/copied variables on rank 0
@@ -459,7 +525,6 @@ int main(int argc, char* argv[])
     {
         char dst_tmp[MAXSTRLEN];
         int ncid_dst = -1;
-        int* src_ncids = NULL;
         size_t max_n = 0;
 
         if (rank == 0) {
@@ -475,8 +540,6 @@ int main(int argc, char* argv[])
             for (i = 0; i < nvar; ++i) {
                 int varid_src;
 
-                if (vars[i][0] == 0)
-                    continue;
                 ncw_inq_varid(ncid_src, vars[i], &varid_src);
                 ncw_copy_vardef(ncid_src, varid_src, ncid_dst);
             }
@@ -499,6 +562,10 @@ int main(int argc, char* argv[])
                     ncw_put_att_text(ncid_dst, NC_GLOBAL, attname, cwd);
                 }
             }
+            if (deflate > 0)
+                ncw_def_deflate(ncid_dst, 0, 1, deflate);
+            else if (deflate == 0)
+                ncw_def_deflate(ncid_dst, 0, 0, 0);
             ncw_enddef(ncid_dst);
 
             for (i = 0; i < ncvar; ++i) {
@@ -514,17 +581,10 @@ int main(int argc, char* argv[])
             if (fields[i].n > max_n)
                 max_n = fields[i].n;
 
-        if (nfield > 0 && nsrc <= MAX_OPEN_SRCS) {
-            int j;
-
-            src_ncids = malloc((size_t) nsrc * sizeof(int));
-            for (j = 0; j < nsrc; ++j)
-                ncw_open(srcs[j], NC_NOWRITE, &src_ncids[j]);
-        }
-
         if (nfield > 0) {
             float* vin = malloc(max_n * sizeof(float));
             double* sum = malloc(max_n * sizeof(double));
+            int* cnt = malloc(max_n * sizeof(int));
             float* vout = malloc(max_n * sizeof(float));
             float* vrecv = (rank == 0) ? malloc(max_n * sizeof(float)) : NULL;
             int i_base;
@@ -536,7 +596,7 @@ int main(int argc, char* argv[])
                 int my_idx = i_base + rank;
 
                 if (my_idx < nfield)
-                    average_field(&fields[my_idx], nsrc, srcs, src_ncids, vin, sum, vout);
+                    average_field(&fields[my_idx], nsrc, srcs, vin, sum, cnt, vout);
 
                 if (rank == 0) {
                     int r;
@@ -558,7 +618,10 @@ int main(int argc, char* argv[])
                         }
 
                         ncw_inq_varid(ncid_dst, f->varname, &varid_dst);
-                        ncu_writefield_id(ncid_dst, dst_tmp, f->varname, varid_dst, f->k, f->ni, f->nj, f->nk, vwrite);
+                        if (f->nk < 0)
+                            write_var_0d1d(ncid_dst, varid_dst, f->n, vwrite);
+                        else
+                            ncu_writefield_id(ncid_dst, dst_tmp, f->varname, varid_dst, f->k, f->ni, f->nj, f->nk, vwrite);
                         if (verbose)
                             printlog(".");
                     }
@@ -574,16 +637,9 @@ int main(int argc, char* argv[])
 
             free(vin);
             free(sum);
+            free(cnt);
             free(vout);
             free(vrecv);
-        }
-
-        if (src_ncids != NULL) {
-            int j;
-
-            for (j = 0; j < nsrc; ++j)
-                ncw_close(src_ncids[j]);
-            free(src_ncids);
         }
 
         if (rank == 0) {
