@@ -1,3 +1,7 @@
+v0.51
+  PS 20261204
+  -- NCMASK:
+     - Added option "-o" to define output file.
 v0.50
   PS 20261204
   -- NCAVE:

@@ -20,14 +20,16 @@
 #include <math.h>
 #include <stdint.h>
 #include <unistd.h>
+#include <errno.h>
 #include "version.h"
 #include "ncw.h"
 #include "utils.h"
 
 #define PROGRAM_NAME "ncmask"
-#define PROGRAM_VERSION "0.08"
+#define PROGRAM_VERSION "0.09"
 #define VERBOSE_DEF 1
 #define NVAR_INC 10
+#define COPY_BUFSIZE (1024 * 1024)
 
 #define MASKTYPE_NONE 0
 #define MASKTYPE_BINARY 1
@@ -43,21 +45,64 @@ int verbose = VERBOSE_DEF;
 
 /**
  */
+static void copy_file(const char* src, const char* dst)
+{
+    FILE* fin = fopen(src, "rb");
+    FILE* fout;
+    char* buf;
+    size_t n;
+
+    if (fin == NULL)
+        quit("could not open \"%s\" for reading: %s", src, strerror(errno));
+    fout = fopen(dst, "wb");
+    if (fout == NULL) {
+        fclose(fin);
+        quit("could not open \"%s\" for writing: %s", dst, strerror(errno));
+    }
+    buf = malloc(COPY_BUFSIZE);
+    if (buf == NULL) {
+        fclose(fin);
+        fclose(fout);
+        quit("could not allocate %d bytes", COPY_BUFSIZE);
+    }
+    while ((n = fread(buf, 1, COPY_BUFSIZE, fin)) > 0) {
+        if (fwrite(buf, 1, n, fout) != n) {
+            free(buf);
+            fclose(fin);
+            fclose(fout);
+            quit("error writing to \"%s\": %s", dst, strerror(errno));
+        }
+    }
+    if (ferror(fin)) {
+        free(buf);
+        fclose(fin);
+        fclose(fout);
+        quit("error reading from \"%s\": %s", src, strerror(errno));
+    }
+    free(buf);
+    fclose(fin);
+    if (fclose(fout) != 0)
+        quit("error closing \"%s\": %s", dst, strerror(errno));
+}
+
+/**
+ */
 static void usage(int status)
 {
-    printf("  Usage: %s <file> <var> [...] [0*|nan|fillvalue] -m <file> <var> [-v {0|1*|2}]\n", PROGRAM_NAME);
+    printf("  Usage: %s <file> <var> [...] [0*|nan|fillvalue] -m <file> <var> [-o <dst>] [-v {0|1*|2}]\n", PROGRAM_NAME);
     printf("         %s -v\n", PROGRAM_NAME);
     printf("  Options:\n");
     printf("    <file> <var> [...] [0*|nan|fillvalue] - data file, variables and the fill value\n");
     printf("    -m <file> <var> -- land mask (for 2D or 3D variables: either 2D with 0s and 1s;\n");
-    printf("       or 2D with number of valid layers in a column\n");
+    printf("       or 2D with number of valid layers in a column)\n");
+    printf("    -o <dst> -- output file (default: modify input file in place)\n");
     printf("    -v {0|1*|2} -- verbosity level | print version and exit\n");
     exit(status);
 }
 
 /**
  */
-static void parse_commandline(int argc, char* argv[], char** fname, int* nvar, char*** vars, char** mfname, char** mvarname, int* fill)
+static void parse_commandline(int argc, char* argv[], char** fname, int* nvar, char*** vars, char** mfname, char** mvarname, char** outname, int* fill)
 {
     int i;
 
@@ -90,6 +135,13 @@ static void parse_commandline(int argc, char* argv[], char** fname, int* nvar, c
                 if (i >= argc || argv[i][0] == '-')
                     quit("no mask variable name specified after \"-m\"");
                 *mvarname = argv[i++];
+            } else if (argv[i][1] == 'o' && argv[i][2] == '\0') {
+                i++;
+                if (i >= argc || argv[i][0] == '-')
+                    quit("no output file name specified after \"-o\"");
+                if (*outname != NULL)
+                    quit("-o: output file name already specified");
+                *outname = argv[i++];
             } else
                 quit("unknown option \"%s\"", argv[i]);
         } else if (*fname == NULL) {
@@ -127,6 +179,9 @@ int main(int argc, char* argv[])
     char** vars = NULL;
     char* mfname = NULL;
     char* mvarname = NULL;
+    char* outname = NULL;
+    char outname_tmp[MAXSTRLEN] = "";
+    char* target = NULL;
     int fill = FILL_ZERO;
 
     int ncid = -1;
@@ -143,7 +198,7 @@ int main(int argc, char* argv[])
 
     int i, vid, k, r;
 
-    parse_commandline(argc, argv, &fname, &nvar, &vars, &mfname, &mvarname, &fill);
+    parse_commandline(argc, argv, &fname, &nvar, &vars, &mfname, &mvarname, &outname, &fill);
     if (fname == NULL)
         quit("no data file specified");
     if (mfname == NULL)
@@ -151,17 +206,28 @@ int main(int argc, char* argv[])
 
     ncw_set_quitfn(quit);
 
+    if (outname != NULL && strcmp(fname, outname) != 0) {
+        if (snprintf(outname_tmp, MAXSTRLEN, "%s.tmp", outname) >= MAXSTRLEN)
+            quit("output file name \"%s\" exceeds maximum length", outname);
+        copy_file(fname, outname_tmp);
+        target = outname_tmp;
+    } else {
+        target = fname;
+    }
+
     /*
      * data
      */
     if (verbose > 1) {
         printf("  data = %s\n", fname);
+        if (outname != NULL)
+            printf("  output = %s\n", outname);
         printf("    variable%s =", (nvar == 1) ? "" : "s");
         for (vid = 0; vid < nvar; ++vid)
             printf(" %s", vars[vid]);
         printf("\n");
     }
-    ncw_open(fname, NC_WRITE, &ncid);
+    ncw_open(target, NC_WRITE, &ncid);
 
     /*
      * mask
@@ -371,6 +437,7 @@ int main(int argc, char* argv[])
                 }
             }
         }
+
         free(v);
         if (fillvalue != NULL) {
             free(fillvalue);
@@ -380,7 +447,6 @@ int main(int argc, char* argv[])
         if (verbose && nk > 1)
             printf("\n");
     }
-
     /*
      * copy command line and wdir to dst
      */
@@ -399,6 +465,9 @@ int main(int argc, char* argv[])
         }
         ncw_close(ncid);
     }
+
+    if (outname_tmp[0] != '\0')
+        file_rename(outname_tmp, outname);
 
     free(mask);
     free(vars);
