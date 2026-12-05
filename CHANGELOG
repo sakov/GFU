@@ -1,3 +1,7 @@
+v0.53
+  PS 20261205
+  -- Added new utility calc_orcavel to calculate NEMO absolute velocity or
+     velocity components on t-grid.
 v0.52
   PS 20261204
   -- Defined every global variable in apps/*.c as static.
