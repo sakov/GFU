@@ -5,7 +5,7 @@ MPISTATUS_REGRID_LL = MPI
 CC = gcc
 CFLAGS = -g  -Wall -pedantic -std=c99 -D_GNU_SOURCE #-O2
 
-INCS = -I $(HOME)/local/include -I common -I apps/general -I apps/nemo
+INCS = -I $(HOME)/local/include -I common -I apps/netcdf -I apps/nemo
 LIBNC = -lnetcdf -lhdf5 -lhdf5_hl
 # on Ubuntu the above may look as follows:
 # LIBNC = -lnetcdf -lhdf5_serial -lhdf5_serial_hl
@@ -28,7 +28,7 @@ bin/ncmask\
 bin/calc_orcavel
 
 SRC_REGRID_LL =\
-apps/general/regrid_ll.c\
+apps/netcdf/regrid_ll.c\
 common/ncutils.c\
 common/utils.c\
 common/ncw.c
@@ -40,7 +40,7 @@ common/utils.h\
 common/version.h
 
 SRC_NCCAT =\
-apps/general/nccat.c\
+apps/netcdf/nccat.c\
 common/utils.c\
 common/ncw.c
 
@@ -50,7 +50,7 @@ common/ncw.h\
 common/version.h
 
 SRC_NCAVE =\
-apps/general/ncave.c\
+apps/netcdf/ncave.c\
 common/utils.c\
 common/ncutils.c\
 common/ncw.c
@@ -62,7 +62,7 @@ common/version.h\
 common/utils.h
 
 SRC_NCD2F =\
-apps/general/ncd2f.c\
+apps/netcdf/ncd2f.c\
 common/ncutils.c\
 common/utils.c\
 common/ncw.c\
@@ -76,7 +76,7 @@ common/version.h\
 common/stringtable.h
 
 SRC_NCMINMAX =\
-apps/general/ncminmax.c\
+apps/netcdf/ncminmax.c\
 common/ncutils.c\
 common/utils.c\
 common/ncw.c
@@ -88,7 +88,7 @@ common/utils.h\
 common/version.h
 
 SRC_NCMASK =\
-apps/general/ncmask.c\
+apps/netcdf/ncmask.c\
 common/ncutils.c\
 common/utils.c\
 common/ncw.c
@@ -144,7 +144,7 @@ tar:
 	make clean; cd ..; tar --exclude='.git' --exclude='.gitignore' -czvf gfu-v$(VERSION).tar.gz $(notdir $(CURDIR)); echo "  -> ../gfu-v$(VERSION).tar.gz"
 
 indent:
-	@for f in common/*.[ch] apps/general/*.[ch] apps/nemo/*.[ch]; do \
+	@for f in common/*.[ch] apps/netcdf/*.[ch] apps/nemo/*.[ch]; do \
 		[ -e "$$f" ] || continue; \
 		indent -T delaunay -T nc_type -T nctype2str -T field -T int8_t -T int16_t -T int32_t -T int64_t -T uint16_t -T uint8_t -T uint32_t -T uint64_t -T size_t -T stringtable -T ncu_val -T grid_t -T hemi_t -T varinfo_t "$$f" -o "$$f.ind"; \
 		if cmp -s "$$f" "$$f.ind"; then \

@@ -107,7 +107,7 @@ static void parse_commandline(int argc, char* argv[], char** ufname, char** vfna
 }
 
 /** Interpolates C-grid (u, v) onto T-grid for layer `k`, applying ORCA E-W
- * cyclic halos and T-pivot North Fold boundary conditions.
+ ** cyclic halos and T-pivot North Fold boundary conditions.
  */
 static void interp_layer(size_t ni, size_t nj, int k, float** u, float** v, int** mask, int docomponents, float** vabs, float** uout, float** vout)
 {

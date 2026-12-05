@@ -1,3 +1,6 @@
+v0.54
+  PS 20261205
+  -- Renamed apps/general to apps/netcdf.
 v0.53
   PS 20261205
   -- Added new utility calc_orcavel to calculate NEMO absolute velocity or
