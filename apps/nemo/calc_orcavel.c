@@ -113,7 +113,10 @@ static void interp_layer(size_t ni, size_t nj, int k, float** u, float** v, int*
 {
     size_t i, j;
 
-    /* Populate input E-W cyclic halo columns (i = 0 mirrors ni - 2, i = ni - 1 mirrors 1) */
+    /*
+     * Populate input E-W cyclic halo columns (i = 0 mirrors ni - 2, i = ni - 
+     * 1 mirrors 1) 
+     */
     for (j = 0; j < nj; ++j) {
         u[j][0] = u[j][ni - 2];
         u[j][ni - 1] = u[j][1];
@@ -121,7 +124,9 @@ static void interp_layer(size_t ni, size_t nj, int k, float** u, float** v, int*
         v[j][ni - 1] = v[j][1];
     }
 
-    /* Interior domain: j = 1 .. nj - 2, i = 1 .. ni - 2 */
+    /*
+     * Interior domain: j = 1 .. nj - 2, i = 1 .. ni - 2 
+     */
     for (j = 1; j < nj - 1; ++j) {
         for (i = 1; i < ni - 1; ++i) {
             float uu = 0.0f;
@@ -149,7 +154,9 @@ static void interp_layer(size_t ni, size_t nj, int k, float** u, float** v, int*
         }
     }
 
-    /* Southern boundary (j = 0): solid land on global ORCA grids */
+    /*
+     * Southern boundary (j = 0): solid land on global ORCA grids 
+     */
     for (i = 0; i < ni; ++i) {
         if (!docomponents) {
             vabs[0][i] = 0.0f;
@@ -159,7 +166,9 @@ static void interp_layer(size_t ni, size_t nj, int k, float** u, float** v, int*
         }
     }
 
-    /* East-West cyclic halo columns on interior rows */
+    /*
+     * East-West cyclic halo columns on interior rows 
+     */
     for (j = 1; j < nj - 1; ++j) {
         if (!docomponents) {
             vabs[j][0] = vabs[j][ni - 2];
@@ -172,7 +181,10 @@ static void interp_layer(size_t ni, size_t nj, int k, float** u, float** v, int*
         }
     }
 
-    /* Northern boundary (j = nj - 1): ORCA T-pivot North Fold across j = nj - 3 */
+    /*
+     * Northern boundary (j = nj - 1): ORCA T-pivot North Fold across j = nj
+     * - 3 
+     */
     if (nj >= 3 && ni >= 3) {
         size_t top = nj - 1;
         size_t fold = nj - 3;

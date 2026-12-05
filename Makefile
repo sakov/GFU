@@ -3,7 +3,7 @@ MPISTATUS_NCAVE = MPI
 MPISTATUS_REGRID_LL = MPI
 
 CC = gcc
-CFLAGS = -g  -Wall -pedantic -std=c99 -D_GNU_SOURCE #-O2
+CFLAGS = -g  -Wall -pedantic -std=c99 -D_GNU_SOURCE -O2
 
 INCS = -I $(HOME)/local/include -I common -I apps/netcdf -I apps/nemo
 LIBNC = -lnetcdf -lhdf5 -lhdf5_hl
@@ -28,7 +28,7 @@ bin/ncmask\
 bin/calc_orcavel
 
 SRC_REGRID_LL =\
-apps/netcdf/regrid_ll.c\
+apps/interp/regrid_ll.c\
 common/ncutils.c\
 common/utils.c\
 common/ncw.c
@@ -144,7 +144,7 @@ tar:
 	make clean; cd ..; tar --exclude='.git' --exclude='.gitignore' -czvf gfu-v$(VERSION).tar.gz $(notdir $(CURDIR)); echo "  -> ../gfu-v$(VERSION).tar.gz"
 
 indent:
-	@for f in common/*.[ch] apps/netcdf/*.[ch] apps/nemo/*.[ch]; do \
+	@for f in common/*.[ch] apps/netcdf/*.[ch] apps/nemo/*.[ch] apps/regrid/.[ch]; do \
 		[ -e "$$f" ] || continue; \
 		indent -T delaunay -T nc_type -T nctype2str -T field -T int8_t -T int16_t -T int32_t -T int64_t -T uint16_t -T uint8_t -T uint32_t -T uint64_t -T size_t -T stringtable -T ncu_val -T grid_t -T hemi_t -T varinfo_t "$$f" -o "$$f.ind"; \
 		if cmp -s "$$f" "$$f.ind"; then \

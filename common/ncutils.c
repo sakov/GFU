@@ -73,7 +73,7 @@ static double ncu_todouble(nc_type type, const void* p)
     case NC_INT:
         return (double) ((const int32_t*) p)[0];
     case NC_UINT:
-        return (double) ((const uint32_t *) p)[0];
+        return (double) ((const uint32_t*) p)[0];
     case NC_INT64:
         return (double) ((const int64_t*) p)[0];
     case NC_UINT64:
@@ -191,6 +191,7 @@ static void ncu_apply_masks(int ncid, int varid, nc_type vartype, size_t n, cons
         break;
     case NC_UINT:
         APPLY_MASK_LOOP(uint32_t);
+
         break;
     case NC_INT64:
         APPLY_MASK_LOOP(int64_t);
