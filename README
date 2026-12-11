@@ -38,6 +38,12 @@ NCMASK
   types is read as doubles and therefore can suffer from round-off errors when
   written back (I guess).
 
+CALC_ORCAVEL
+  Interpolates NEMO ORCA C-grid (U, V) velocity components onto the T-grid and
+  outputs speed `vabs`, grid-aligned components (`u`, `v`), and/or rotated
+  geographic zonal and meridional components (`u1`, `v1`). Assumes a global
+  T-pivot ORCA grid by default, or a regional C-grid with `-r`.
+
 LICENSE
 
 GFU is a public software. See LICENSE for details.

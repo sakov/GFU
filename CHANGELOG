@@ -1,3 +1,7 @@
+v0.56
+  PS 20261211
+  -- Modified calc_orcavel for calculating zonal and meridional velocities and
+     for working with regional NEMO grids.
 v0.55
   PS 20261205
   -- Moved apps/netcdf/regrid_ll.c to apps/interp.

@@ -8,8 +8,9 @@
  *              Bureau of Meteorology
  *
  * Description: CALC_ORCAVEL interpolates NEMO ORCA C-grid (U, V) velocity
- *              components onto the T-grid and outputs either speed |V| or
- *              (u, v) components.
+ *              components onto the T-grid and outputs speed |V|, grid-aligned
+ *              components (u, v), and/or rotated geographic zonal/meridional
+ *              components (u1, v1).
  *
  *****************************************************************************/
 
@@ -27,29 +28,34 @@
 #include "version.h"
 
 #define PROGRAM_NAME "calc_orcavel"
-#define PROGRAM_VERSION "0.01"
+#define PROGRAM_VERSION "0.04"
+
+#define DEG2RAD (3.14159265358979323846 / 180.0)
 
 /**
  */
 static void usage(int status)
 {
-    printf("  Usage: %s -u <u dump> -v <v dump> -o <output> [-k <level>] [-m <mask dump> <var>] [-c] [-f]\n", PROGRAM_NAME);
+    printf("  Usage: %s -u <u dump> -v <v dump> -o <output> [-k <level>] [-m <mask dump> <var>]\n", PROGRAM_NAME);
+    printf("                      [-g <grid file> [<lon> <lat>]] [-c] [-r] [-f]\n");
     printf("         %s -v\n", PROGRAM_NAME);
     printf("  Options:\n");
-    printf("    -u <u dump>           -- input U dump on ORCA u-grid\n");
-    printf("    -v <v dump>           -- input V dump on ORCA v-grid\n");
-    printf("    -o <output>           -- output file name\n");
-    printf("    -k <level>            -- at this level only\n");
-    printf("    -m <mask dump> <var>  -- T-grid layer mask (where var(j,i) <= k set output to 0)\n");
-    printf("    -c                    -- output U and V components on t-grid (default: |V|)\n");
-    printf("    -f                    -- overwrite the output file if exists\n");
-    printf("    -v                    -- print version and exit\n");
+    printf("    -u <u dump>                  -- input U dump on ORCA u-grid\n");
+    printf("    -v <v dump>                  -- input V dump on ORCA v-grid\n");
+    printf("    -o <output>                  -- output file name\n");
+    printf("    -k <level>                   -- at this level only\n");
+    printf("    -m <mask dump> <var>         -- T-grid layer mask (where var(j,i) <= k set output to 0)\n");
+    printf("    -g <grid file> [<lon> <lat>] -- output geographic zonal (u1) and meridional (v1) velocities\n");
+    printf("                                    on t-grid (default coords: glamt/gphit or nav_lon/nav_lat)\n");
+    printf("    -c                           -- output grid-aligned U and V components on t-grid\n");
+    printf("    -r                           -- regional (non-periodic) C-grid; disable ORCA wrap and North Fold\n");
+    printf("    -f                           -- overwrite the output file if exists\n");
     exit(status);
 }
 
 /**
  */
-static void parse_commandline(int argc, char* argv[], char** ufname, char** vfname, char** ofname, int* force, int* K, int* docomponents, char** maskfname, char** maskvarname)
+static void parse_commandline(int argc, char* argv[], char** ufname, char** vfname, char** ofname, int* force, int* K, int* docomponents, int* dozonal, int* regional, char** maskfname, char** maskvarname, char** gridfname, char** lonname, char** latname)
 {
     int i;
 
@@ -93,6 +99,9 @@ static void parse_commandline(int argc, char* argv[], char** ufname, char** vfna
         } else if (strcmp(argv[i], "-c") == 0) {
             *docomponents = 1;
             i++;
+        } else if (strcmp(argv[i], "-r") == 0) {
+            *regional = 1;
+            i++;
         } else if (strcmp(argv[i], "-m") == 0) {
             i++;
             if (i >= argc || argv[i][0] == '-')
@@ -101,32 +110,94 @@ static void parse_commandline(int argc, char* argv[], char** ufname, char** vfna
             if (i >= argc || argv[i][0] == '-')
                 quit("no mask variable specified after \"-m\"");
             *maskvarname = argv[i++];
+        } else if (strcmp(argv[i], "-g") == 0) {
+            i++;
+            if (i >= argc || argv[i][0] == '-')
+                quit("no grid file specified after \"-g\"");
+            *dozonal = 1;
+            *gridfname = argv[i++];
+            if (i < argc && argv[i][0] != '-') {
+                *lonname = argv[i++];
+                if (i >= argc || argv[i][0] == '-')
+                    quit("both <lon> and <lat> variable names must be specified after \"-g <grid file>\"");
+                *latname = argv[i++];
+            }
         } else
             usage(1);
     }
 }
 
-/** Interpolates C-grid (u, v) onto T-grid for layer `k`, applying ORCA E-W
- ** cyclic halos and T-pivot North Fold boundary conditions.
+/** Computes cos(theta) and sin(theta) at every T-grid point `(j, i)`, where
+ * `theta` is the local angle between the ORCA i-axis and geographic East.
  */
-static void interp_layer(size_t ni, size_t nj, int k, float** u, float** v, int** mask, int docomponents, float** vabs, float** uout, float** vout)
+static void compute_rotation_angles(size_t ni, size_t nj, int regional, double** lon, double** lat, float** cost, float** sint)
 {
     size_t i, j;
 
-    /*
-     * Populate input E-W cyclic halo columns (i = 0 mirrors ni - 2, i = ni - 
-     * 1 mirrors 1) 
-     */
-    for (j = 0; j < nj; ++j) {
-        u[j][0] = u[j][ni - 2];
-        u[j][ni - 1] = u[j][1];
-        v[j][0] = v[j][ni - 2];
-        v[j][ni - 1] = v[j][1];
+    if (!regional) {
+        for (j = 0; j < nj; ++j) {
+            lon[j][0] = lon[j][ni - 2];
+            lon[j][ni - 1] = lon[j][1];
+            lat[j][0] = lat[j][ni - 2];
+            lat[j][ni - 1] = lat[j][1];
+        }
     }
 
-    /*
-     * Interior domain: j = 1 .. nj - 2, i = 1 .. ni - 2 
-     */
+    for (j = 0; j < nj; ++j) {
+        for (i = 0; i < ni; ++i) {
+            size_t im = (i > 0) ? i - 1 : 0;
+            size_t ip = (i + 1 < ni) ? i + 1 : ni - 1;
+            double dlon, dlat, ex, ey, norm;
+
+            if (!regional && (i == 0 || i == ni - 1))
+                continue;
+
+            dlon = lon[j][ip] - lon[j][im];
+            dlat = lat[j][ip] - lat[j][im];
+
+            while (dlon > 180.0)
+                dlon -= 360.0;
+            while (dlon < -180.0)
+                dlon += 360.0;
+
+            ex = dlon * cos(lat[j][i] * DEG2RAD);
+            ey = dlat;
+            norm = hypot(ex, ey);
+            if (norm > 0.0) {
+                cost[j][i] = (float) (ex / norm);
+                sint[j][i] = (float) (ey / norm);
+            } else {
+                cost[j][i] = 1.0f;
+                sint[j][i] = 0.0f;
+            }
+        }
+        if (!regional) {
+            cost[j][0] = cost[j][ni - 2];
+            cost[j][ni - 1] = cost[j][1];
+            sint[j][0] = sint[j][ni - 2];
+            sint[j][ni - 1] = sint[j][1];
+        }
+    }
+}
+
+/** Interpolates C-grid (u, v) onto T-grid for layer `k`, applying ORCA E-W
+ * cyclic halos and T-pivot North Fold boundary conditions (unless `regional`
+ * is set), and optional rotation into geographic zonal (u1) and meridional
+ * (v1) components.
+ */
+static void interp_layer(size_t ni, size_t nj, int k, int regional, float** u, float** v, int** mask, int docomponents, int dozonal, float** cost, float** sint, float** vabs, float** uout, float** vout, float** u1out, float** v1out)
+{
+    size_t i, j;
+
+    if (!regional) {
+        for (j = 0; j < nj; ++j) {
+            u[j][0] = u[j][ni - 2];
+            u[j][ni - 1] = u[j][1];
+            v[j][0] = v[j][ni - 2];
+            v[j][ni - 1] = v[j][1];
+        }
+    }
+
     for (j = 1; j < nj - 1; ++j) {
         for (i = 1; i < ni - 1; ++i) {
             float uu = 0.0f;
@@ -145,63 +216,111 @@ static void interp_layer(size_t ni, size_t nj, int k, float** u, float** v, int*
                 vv = 0.5f * (vs + vn);
             }
 
-            if (!docomponents) {
+            if (!docomponents && !dozonal)
                 vabs[j][i] = hypotf(uu, vv);
-            } else {
+            if (docomponents) {
                 uout[j][i] = uu;
                 vout[j][i] = vv;
             }
+            if (dozonal) {
+                u1out[j][i] = uu * cost[j][i] - vv * sint[j][i];
+                v1out[j][i] = uu * sint[j][i] + vv * cost[j][i];
+            }
         }
     }
 
-    /*
-     * Southern boundary (j = 0): solid land on global ORCA grids 
-     */
     for (i = 0; i < ni; ++i) {
-        if (!docomponents) {
+        if (!docomponents && !dozonal)
             vabs[0][i] = 0.0f;
-        } else {
+        if (docomponents) {
             uout[0][i] = 0.0f;
             vout[0][i] = 0.0f;
         }
-    }
-
-    /*
-     * East-West cyclic halo columns on interior rows 
-     */
-    for (j = 1; j < nj - 1; ++j) {
-        if (!docomponents) {
-            vabs[j][0] = vabs[j][ni - 2];
-            vabs[j][ni - 1] = vabs[j][1];
-        } else {
-            uout[j][0] = uout[j][ni - 2];
-            uout[j][ni - 1] = uout[j][1];
-            vout[j][0] = vout[j][ni - 2];
-            vout[j][ni - 1] = vout[j][1];
+        if (dozonal) {
+            u1out[0][i] = 0.0f;
+            v1out[0][i] = 0.0f;
         }
     }
 
-    /*
-     * Northern boundary (j = nj - 1): ORCA T-pivot North Fold across j = nj
-     * - 3 
-     */
-    if (nj >= 3 && ni >= 3) {
+    if (regional) {
         size_t top = nj - 1;
-        size_t fold = nj - 3;
 
-        for (i = 1; i < ni; ++i) {
-            if (!docomponents) {
-                vabs[top][i] = vabs[fold][ni - i];
-            } else {
-                uout[top][i] = -uout[fold][ni - i];
-                vout[top][i] = -vout[fold][ni - i];
+        for (i = 0; i < ni; ++i) {
+            if (!docomponents && !dozonal)
+                vabs[top][i] = 0.0f;
+            if (docomponents) {
+                uout[top][i] = 0.0f;
+                vout[top][i] = 0.0f;
+            }
+            if (dozonal) {
+                u1out[top][i] = 0.0f;
+                v1out[top][i] = 0.0f;
             }
         }
-        if (!docomponents) {
-            vabs[top][0] = vabs[top][ni - 2];
-        } else {
-            uout[top][0] = uout[top][ni - 2];
-            vout[top][0] = vout[top][ni - 2];
+        for (j = 1; j < nj - 1; ++j) {
+            if (!docomponents && !dozonal) {
+                vabs[j][0] = 0.0f;
+                vabs[j][ni - 1] = 0.0f;
+            }
+            if (docomponents) {
+                uout[j][0] = 0.0f;
+                uout[j][ni - 1] = 0.0f;
+                vout[j][0] = 0.0f;
+                vout[j][ni - 1] = 0.0f;
+            }
+            if (dozonal) {
+                u1out[j][0] = 0.0f;
+                u1out[j][ni - 1] = 0.0f;
+                v1out[j][0] = 0.0f;
+                v1out[j][ni - 1] = 0.0f;
+            }
+        }
+    } else {
+        for (j = 1; j < nj - 1; ++j) {
+            if (!docomponents && !dozonal) {
+                vabs[j][0] = vabs[j][ni - 2];
+                vabs[j][ni - 1] = vabs[j][1];
+            }
+            if (docomponents) {
+                uout[j][0] = uout[j][ni - 2];
+                uout[j][ni - 1] = uout[j][1];
+                vout[j][0] = vout[j][ni - 2];
+                vout[j][ni - 1] = vout[j][1];
+            }
+            if (dozonal) {
+                u1out[j][0] = u1out[j][ni - 2];
+                u1out[j][ni - 1] = u1out[j][1];
+                v1out[j][0] = v1out[j][ni - 2];
+                v1out[j][ni - 1] = v1out[j][1];
+            }
+        }
+
+        if (nj >= 3 && ni >= 3) {
+            size_t top = nj - 1;
+            size_t fold = nj - 3;
+
+            for (i = 1; i < ni; ++i) {
+                if (!docomponents && !dozonal)
+                    vabs[top][i] = vabs[fold][ni - i];
+                if (docomponents) {
+                    uout[top][i] = -uout[fold][ni - i];
+                    vout[top][i] = -vout[fold][ni - i];
+                }
+                if (dozonal) {
+                    u1out[top][i] = u1out[fold][ni - i];
+                    v1out[top][i] = v1out[fold][ni - i];
+                }
+            }
+            if (!docomponents && !dozonal)
+                vabs[top][0] = vabs[top][ni - 2];
+            if (docomponents) {
+                uout[top][0] = uout[top][ni - 2];
+                vout[top][0] = vout[top][ni - 2];
+            }
+            if (dozonal) {
+                u1out[top][0] = u1out[top][ni - 2];
+                v1out[top][0] = v1out[top][ni - 2];
+            }
         }
     }
 }
@@ -216,20 +335,22 @@ int main(int argc, char* argv[])
     int K = -1;
     int force = 0;
     int docomponents = 0;
+    int dozonal = 0;
+    int regional = 0;
     char* maskfname = NULL;
     char* maskvarname = NULL;
+    char* gridfname = NULL;
+    char* lonname = NULL;
+    char* latname = NULL;
 
     int ncid_u, varid_u, ndims_u;
     size_t dimlen_u[4];
-
     int ncid_v, varid_v, ndims_v;
     size_t dimlen_v[4];
-
     int shuffle, deflate, deflate_level;
-
     size_t ni = 0, nj = 0, nk = 0;
 
-    int ncid_o, varid_o, varid_o2 = -1;
+    int ncid_o, varid_vabs = -1, varid_u_o = -1, varid_v_o = -1, varid_u1 = -1, varid_v1 = -1;
     int dimids_o[3];
 
     float** v = NULL;
@@ -237,11 +358,15 @@ int main(int argc, char* argv[])
     float** vabs = NULL;
     float** uout = NULL;
     float** vout = NULL;
+    float** u1out = NULL;
+    float** v1out = NULL;
+    float** cost = NULL;
+    float** sint = NULL;
     int** mask = NULL;
 
     int k, k1, k2;
 
-    parse_commandline(argc, argv, &ufname, &vfname, &ofname, &force, &K, &docomponents, &maskfname, &maskvarname);
+    parse_commandline(argc, argv, &ufname, &vfname, &ofname, &force, &K, &docomponents, &dozonal, &regional, &maskfname, &maskvarname, &gridfname, &lonname, &latname);
     if (ufname == NULL)
         quit("u dump not defined");
     if (vfname == NULL)
@@ -281,7 +406,6 @@ int main(int argc, char* argv[])
     assert(dimlen_v[ndims_v - 3] == nk);
 
     ncw_inq_var_deflate(ncid_u, varid_u, &shuffle, &deflate, &deflate_level);
-
     printf(" %zu x %zu x %zu\n", nk, nj, ni);
 
     if (maskfname != NULL) {
@@ -295,81 +419,85 @@ int main(int argc, char* argv[])
         ncw_close(ncid_m);
     }
 
+    if (dozonal) {
+        int ncid_g, varid_lon, varid_lat;
+        double** lon = alloc2d(nj, ni, sizeof(double));
+        double** lat = alloc2d(nj, ni, sizeof(double));
+
+        ncw_open(gridfname, NC_NOWRITE, &ncid_g);
+        if (lonname == NULL) {
+            if (ncw_var_exists(ncid_g, "glamt") && ncw_var_exists(ncid_g, "gphit")) {
+                lonname = "glamt";
+                latname = "gphit";
+            } else {
+                lonname = "nav_lon";
+                latname = "nav_lat";
+            }
+        }
+        ncw_inq_varid(ncid_g, lonname, &varid_lon);
+        ncw_inq_varid(ncid_g, latname, &varid_lat);
+        ncu_readvardouble(ncid_g, varid_lon, ni * nj, lon[0]);
+        ncu_readvardouble(ncid_g, varid_lat, ni * nj, lat[0]);
+        ncw_close(ncid_g);
+
+        cost = alloc2d(nj, ni, sizeof(float));
+        sint = alloc2d(nj, ni, sizeof(float));
+        compute_rotation_angles(ni, nj, regional, lon, lat, cost, sint);
+        free(lon);
+        free(lat);
+    }
+
     if (K >= (int) nk)
         quit("requested level k = %d exceeds nk = %zu", K, nk);
 
     ncw_create(ofname, ((force) ? NC_CLOBBER : NC_NOCLOBBER) | NC_NETCDF4, &ncid_o);
-    if (K < 0) {
-        ncw_def_dim(ncid_o, "s_rho", nk, &dimids_o[0]);
-        ncw_def_dim(ncid_o, "eta_rho", nj, &dimids_o[1]);
-        ncw_def_dim(ncid_o, "xi_rho", ni, &dimids_o[2]);
-        if (!docomponents) {
-            ncw_def_var(ncid_o, "vabs", NC_FLOAT, 3, dimids_o, &varid_o);
-        } else {
-            ncw_def_var(ncid_o, "u", NC_FLOAT, 3, dimids_o, &varid_o);
-            ncw_def_var(ncid_o, "v", NC_FLOAT, 3, dimids_o, &varid_o2);
-        }
-    } else {
-        ncw_def_dim(ncid_o, "j", nj, &dimids_o[0]);
-        ncw_def_dim(ncid_o, "i", ni, &dimids_o[1]);
-        if (!docomponents) {
-            ncw_def_var(ncid_o, "vabs", NC_FLOAT, 2, dimids_o, &varid_o);
-        } else {
-            ncw_def_var(ncid_o, "u", NC_FLOAT, 2, dimids_o, &varid_o);
-            ncw_def_var(ncid_o, "v", NC_FLOAT, 2, dimids_o, &varid_o2);
-        }
-    }
-
-    ncw_def_var_deflate(ncid_o, varid_o, shuffle, deflate, deflate_level);
-    if (docomponents)
-        ncw_def_var_deflate(ncid_o, varid_o2, shuffle, deflate, deflate_level);
-
     {
-        size_t dimlen[NC_MAX_DIMS];
-        size_t cachesize, cachesize_needed;
-        int ndims;
-        float preemption;
-        size_t chunksize[NC_MAX_DIMS];
-        int i;
+        int out_ndims = (K < 0) ? 3 : 2;
 
-        ncw_inq_vardims(ncid_o, varid_o, NC_MAX_DIMS, &ndims, dimlen);
-        if (dimlen[ndims - 1] > 1 && dimlen[ndims - 2] > 1 && dimlen[ndims - 1] * dimlen[ndims - 2] > 512 * 512) {
-            cachesize_needed = dimlen[ndims - 1] * dimlen[ndims - 2] * ncw_sizeof(NC_FLOAT);
-            nc_get_chunk_cache(&cachesize, NULL, &preemption);
-            if (cachesize < cachesize_needed) {
-                nc_set_var_chunk_cache(ncid_o, varid_o, cachesize_needed, 1, preemption);
-                if (docomponents)
-                    nc_set_var_chunk_cache(ncid_o, varid_o2, cachesize_needed, 1, preemption);
-            }
-            chunksize[ndims - 1] = dimlen[ndims - 1];
-            chunksize[ndims - 2] = dimlen[ndims - 2];
-            for (i = ndims - 3; i >= 0; i--)
-                chunksize[i] = 1;
-            nc_def_var_chunking(ncid_o, varid_o, NC_CHUNKED, chunksize);
-            if (docomponents)
-                nc_def_var_chunking(ncid_o, varid_o2, NC_CHUNKED, chunksize);
+        if (K < 0) {
+            ncw_def_dim(ncid_o, "s_rho", nk, &dimids_o[0]);
+            ncw_def_dim(ncid_o, "eta_rho", nj, &dimids_o[1]);
+            ncw_def_dim(ncid_o, "xi_rho", ni, &dimids_o[2]);
+        } else {
+            ncw_def_dim(ncid_o, "j", nj, &dimids_o[0]);
+            ncw_def_dim(ncid_o, "i", ni, &dimids_o[1]);
+        }
+        if (!docomponents && !dozonal) {
+            ncw_def_var(ncid_o, "vabs", NC_FLOAT, out_ndims, dimids_o, &varid_vabs);
+            ncw_def_var_deflate(ncid_o, varid_vabs, shuffle, deflate, deflate_level);
+        }
+        if (docomponents) {
+            ncw_def_var(ncid_o, "u", NC_FLOAT, out_ndims, dimids_o, &varid_u_o);
+            ncw_def_var(ncid_o, "v", NC_FLOAT, out_ndims, dimids_o, &varid_v_o);
+            ncw_def_var_deflate(ncid_o, varid_u_o, shuffle, deflate, deflate_level);
+            ncw_def_var_deflate(ncid_o, varid_v_o, shuffle, deflate, deflate_level);
+        }
+        if (dozonal) {
+            ncw_def_var(ncid_o, "u1", NC_FLOAT, out_ndims, dimids_o, &varid_u1);
+            ncw_def_var(ncid_o, "v1", NC_FLOAT, out_ndims, dimids_o, &varid_v1);
+            ncw_def_var_deflate(ncid_o, varid_u1, shuffle, deflate, deflate_level);
+            ncw_def_var_deflate(ncid_o, varid_v1, shuffle, deflate, deflate_level);
         }
     }
     ncw_enddef(ncid_o);
 
     u = alloc2d(nj, ni, sizeof(float));
     v = alloc2d(nj, ni, sizeof(float));
-    if (!docomponents) {
+    if (!docomponents && !dozonal)
         vabs = alloc2d(nj, ni, sizeof(float));
-    } else {
+    if (docomponents) {
         uout = alloc2d(nj, ni, sizeof(float));
         vout = alloc2d(nj, ni, sizeof(float));
+    }
+    if (dozonal) {
+        u1out = alloc2d(nj, ni, sizeof(float));
+        v1out = alloc2d(nj, ni, sizeof(float));
     }
 
     printf("  writing:");
     fflush(stdout);
-    if (K < 0) {
-        k1 = 0;
-        k2 = (int) nk - 1;
-    } else {
-        k1 = K;
-        k2 = K;
-    }
+    k1 = (K < 0) ? 0 : K;
+    k2 = (K < 0) ? (int) nk - 1 : K;
 
     for (k = k1; k <= k2; ++k) {
         int k_out = (K < 0) ? k : 0;
@@ -378,13 +506,18 @@ int main(int argc, char* argv[])
         ncu_readfield_id(ncid_u, ufname, "u", varid_u, k, (int) ni, (int) nj, (int) nk, u[0]);
         ncu_readfield_id(ncid_v, vfname, "v", varid_v, k, (int) ni, (int) nj, (int) nk, v[0]);
 
-        interp_layer(ni, nj, k, u, v, mask, docomponents, vabs, uout, vout);
+        interp_layer(ni, nj, k, regional, u, v, mask, docomponents, dozonal, cost, sint, vabs, uout, vout, u1out, v1out);
 
-        if (!docomponents) {
-            ncu_writefield_id(ncid_o, ofname, "vabs", varid_o, k_out, (int) ni, (int) nj, nk_out, vabs[0]);
-        } else {
-            ncu_writefield_id(ncid_o, ofname, "u", varid_o, k_out, (int) ni, (int) nj, nk_out, uout[0]);
-            ncu_writefield_id(ncid_o, ofname, "v", varid_o2, k_out, (int) ni, (int) nj, nk_out, vout[0]);
+        if (!docomponents && !dozonal) {
+            ncu_writefield_id(ncid_o, ofname, "vabs", varid_vabs, k_out, (int) ni, (int) nj, nk_out, vabs[0]);
+        }
+        if (docomponents) {
+            ncu_writefield_id(ncid_o, ofname, "u", varid_u_o, k_out, (int) ni, (int) nj, nk_out, uout[0]);
+            ncu_writefield_id(ncid_o, ofname, "v", varid_v_o, k_out, (int) ni, (int) nj, nk_out, vout[0]);
+        }
+        if (dozonal) {
+            ncu_writefield_id(ncid_o, ofname, "u1", varid_u1, k_out, (int) ni, (int) nj, nk_out, u1out[0]);
+            ncu_writefield_id(ncid_o, ofname, "v1", varid_v1, k_out, (int) ni, (int) nj, nk_out, v1out[0]);
         }
         printf(".");
         fflush(stdout);
@@ -396,14 +529,15 @@ int main(int argc, char* argv[])
     ncw_close(ncid_o);
 
     free(mask);
+    free(cost);
+    free(sint);
     free(u);
     free(v);
-    if (!docomponents) {
-        free(vabs);
-    } else {
-        free(uout);
-        free(vout);
-    }
+    free(vabs);
+    free(uout);
+    free(vout);
+    free(u1out);
+    free(v1out);
 
     return 0;
 }
