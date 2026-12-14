@@ -33,7 +33,7 @@
 #include <errno.h>
 #include "ncw.h"
 
-const char ncw_version[] = "2.32.0";
+const char ncw_version[] = "2.32.2";
 
 /*
  * A flag -- whether ncw_copy_vardef() (re-)defines chunking by layers.
@@ -873,41 +873,6 @@ void ncw_get_var_float(int ncid, int varid, float v[])
     }
 }
 
-void ncw_get_var_float_fixerange(int ncid, int varid, float v[])
-{
-    int status = nc_get_var_float(ncid, varid, v);
-    nc_type type;
-
-    if (status == NC_NOERR)
-        return;
-
-    ncw_inq_vartype(ncid, varid, &type);
-    if (status != NC_ERANGE || type != NC_DOUBLE) {
-        char varname[NC_MAX_NAME + 1] = STR_UNKNOWN;
-
-        ncw_inq_varname(ncid, varid, varname);
-        quit("\"%s\": nc_get_var_float(): failed for varid = %d (varname = \"%s\"): %s", ncw_get_path(ncid), varid, varname, nc_strerror(status));
-    }
-
-    {
-        size_t size = ncw_get_varsize(ncid, varid);
-        double* vv = malloc(size * sizeof(double));
-        size_t i;
-
-        if (vv == NULL)
-            quit("\"%s\": ncw_get_var_float_fixerange(): could not allocate memory: %s", ncw_get_path(ncid), strerror(errno));
-
-        ncw_get_var_double(ncid, varid, vv);
-        for (i = 0; i < size; ++i)
-            if (!isfinite(vv[i]) || vv[i] < -FLT_MAX || vv[i] > FLT_MAX)
-                v[i] = NAN;
-            else
-                v[i] = (float) vv[i];
-        free(vv);
-    }
-
-}
-
 void ncw_get_var_double(int ncid, int varid, double v[])
 {
     int status = nc_get_var_double(ncid, varid, v);
@@ -1099,46 +1064,6 @@ void ncw_get_vara_float(int ncid, int varid, const size_t start[], const size_t 
 
         ncw_inq_varname(ncid, varid, varname);
         quit("\"%s\": nc_get_vara_float(): failed for varid = %d (varname = \"%s\"): %s", ncw_get_path(ncid), varid, varname, nc_strerror(status));
-    }
-}
-
-void ncw_get_vara_float_fixerange(int ncid, int varid, const size_t start[], const size_t count[], float v[])
-{
-    int status = nc_get_vara_float(ncid, varid, start, count, v);
-    nc_type type;
-
-    if (status == NC_NOERR)
-        return;
-
-    ncw_inq_vartype(ncid, varid, &type);
-    if (status != NC_ERANGE || type != NC_DOUBLE) {
-        char varname[NC_MAX_NAME + 1] = STR_UNKNOWN;
-
-        ncw_inq_varname(ncid, varid, varname);
-        quit("\"%s\": nc_get_vara_float(): failed for varid = %d (varname = \"%s\"): %s", ncw_get_path(ncid), varid, varname, nc_strerror(status));
-    }
-
-    {
-        size_t size;
-        int ndim;
-        double* vv;
-        size_t i;
-
-        ncw_inq_varndims(ncid, varid, &ndim);
-        size = 1;
-        for (i = 0; i < ndim; ++i)
-            size *= count[i];
-
-        vv = malloc(size * sizeof(double));
-        if (vv == NULL)
-            quit("\"%s\": ncw_get_vara_float_fixerange(): could not allocate memory: %s", ncw_get_path(ncid), strerror(errno));
-        ncw_get_vara_double(ncid, varid, start, count, vv);
-        for (i = 0; i < size; ++i)
-            if (!isfinite(vv[i]) || vv[i] < -FLT_MAX || vv[i] > FLT_MAX)
-                v[i] = NAN;
-            else
-                v[i] = (float) vv[i];
-        free(vv);
     }
 }
 
@@ -2168,7 +2093,7 @@ void ncw_copy_atts(int ncid_src, int varid_src, int ncid_dst, int varid_dst)
             size_t cachesize, cachesize_needed;
             float preemption;
             size_t chunksize[NC_MAX_DIMS];
-            int i;
+            int ii;
 
             ncw_inq_vardims(ncid_dst, varid_dst, NC_MAX_DIMS, &ndims, dimlen);
             if (dimlen[ndims - 1] > 1 && dimlen[ndims - 2] > 1 && dimlen[ndims - 1] * dimlen[ndims - 2] > 512 * 512) {
@@ -2181,8 +2106,8 @@ void ncw_copy_atts(int ncid_src, int varid_src, int ncid_dst, int varid_dst)
                     nc_set_var_chunk_cache(ncid_dst, varid_dst, cachesize_needed, 1, preemption);
                 chunksize[ndims - 1] = dimlen[ndims - 1];
                 chunksize[ndims - 2] = dimlen[ndims - 2];
-                for (i = ndims - 3; i >= 0; i--)
-                    chunksize[i] = 1;
+                for (ii = ndims - 3; ii >= 0; ii--)
+                    chunksize[ii] = 1;
                 nc_def_var_chunking(ncid_dst, varid_dst, NC_CHUNKED, chunksize);
             }
         }
