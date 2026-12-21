@@ -3,7 +3,7 @@ MPISTATUS_NCAVE = MPI
 MPISTATUS_REGRID_LL = MPI
 
 CC = gcc
-CFLAGS = -g  -Wall -pedantic -std=c99 -D_GNU_SOURCE -O2
+CFLAGS = -g  -Wall -pedantic -std=c99 -D_GNU_SOURCE -O2 -Wshadow -Wformat=2
 
 INCS = -I $(HOME)/local/include -I common -I apps/netcdf -I apps/nemo
 LIBNC = -lnetcdf -lhdf5 -lhdf5_hl

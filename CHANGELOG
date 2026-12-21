@@ -4,6 +4,7 @@ v0.57
       than float.
    -- Eliminated redundant ncw_get_var_float_fixerange() and
       ncw_get_vara_float_fixerange().
+   -- In Makefile added -Wshadow -Wformat=2 to GCC parameters.
 v0.56
   PS 20261211
   -- Modified calc_orcavel for calculating zonal and meridional velocities and
