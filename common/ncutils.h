@@ -41,6 +41,8 @@ void ncu_readfield_double(char fname[], char varname[], int k, int ni, int nj, i
 void ncu_writefield_double(char fname[], char varname[], int k, int ni, int nj, int nk, double* v);
 void ncu_readfield_id(int ncid, char fname[], char varname[], int varid, int k, int ni, int nj, int nk, float* v);
 void ncu_writefield_id(int ncid, char fname[], char varname[], int varid, int k, int ni, int nj, int nk, float* v);
+void ncu_readfield_record_id(int ncid, char fname[], char varname[], int varid, int r, int k, int ni, int nj, int nk, float* v);
+void ncu_writefield_record_id(int ncid, char fname[], char varname[], int varid, int r, int k, int ni, int nj, int nk, float* v);
 
 #define _NCUTILS_H
 #endif

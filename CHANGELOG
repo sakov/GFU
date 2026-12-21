@@ -1,3 +1,18 @@
+v0.58
+  PS 20261221
+  -- REGRID_LL:
+     - Added support for multi-record variables (`nr > 1`, both unlimited and
+       fixed leading record dimensions) and new option `-r r1 [r2]` to
+       interpolate a specific record range.
+     - Automatically copies 1D record coordinate variables (e.g., `time`,
+       `time_counter`, sliced to `[r1 .. r2]`) to the output file.
+     - Flattened `(variable, record, level)` tasks into a single MPI job queue
+       so multi-CPU runs parallelize across records as well as depth levels
+       (keeping all CPUs busy on 2D time series), while resetting downward
+       propagation (`-n`) at each record boundary.
+  -- NCUTILS:
+     - Added record-indexed `ncu_readfield_record_id()` and
+       `ncu_writefield_record_id()`.
 v0.57
    PS 20261214
    -- Modified ncutils.c to eliminate double reading of data for types other

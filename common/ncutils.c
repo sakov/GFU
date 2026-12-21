@@ -445,9 +445,10 @@ static void ncu_put_vara(int ncid, int varid, const size_t start[], const size_t
 
 /** Validates variable dimensions against grid dimensions (ni, nj, nk) and
  ** computes the NetCDF hyperslab start[], count[], and total element count *n
- ** for reading or writing a single horizontal layer k.
+ ** for reading or writing a single horizontal layer k at record r (r < 0 uses
+ ** the last record).
  */
-static void ncu_get_field_slice(const char* caller, const char* fname, const char* varname, int ncid, int varid, int k, int ni, int nj, int nk, int is_write, size_t start[4], size_t count[4], size_t* n)
+static void ncu_get_field_slice(const char* caller, const char* fname, const char* varname, int ncid, int varid, int r, int k, int ni, int nj, int nk, int is_write, size_t start[4], size_t count[4], size_t* n)
 {
     int ndims;
     size_t dimlen[4];
@@ -459,13 +460,15 @@ static void ncu_get_field_slice(const char* caller, const char* fname, const cha
 
     if (!is_write && hasrecorddim && dimlen[0] == 0)
         quit("%s(): \"%s\": %s: empty record dimension", caller, fname, varname);
+    if (r >= 0 && !is_write && (size_t) r >= dimlen[0])
+        quit("%s(): \"%s\": %s: record r = %d exceeds dimlen[0] = %zu", caller, fname, varname, r, dimlen[0]);
 
     if (ndims == 4) {
         if (nj == 0)
             quit("%s(): \"%s\": %s: expected positive \"j\" dimension for a 4-dimensional variable\n", caller, fname, varname);
-        if (!hasrecorddim && dimlen[0] != 1)
+        if (r < 0 && !hasrecorddim && dimlen[0] != 1)
             quit("%s(): \"%s\": %s: for a 4-dimensional variable expected the first dimension to be either unlimited or of length 1\n", caller, fname, varname);
-        start[0] = (dimlen[0] == 0) ? 0 : dimlen[0] - 1;
+        start[0] = (r >= 0) ? (size_t) r : ((dimlen[0] == 0) ? 0 : dimlen[0] - 1);
         if (dimlen[1] != (size_t) nk) {
             if (dimlen[1] != 1)
                 quit("%s(): \"%s\": vertical dimension of variable \"%s\" (nk = %zu) does not match grid dimension (nk = %d)", caller, fname, varname, dimlen[1], nk);
@@ -483,7 +486,7 @@ static void ncu_get_field_slice(const char* caller, const char* fname, const cha
         count[3] = dimlen[3];
     } else if (ndims == 3) {
         if (nj > 0) {
-            if (!hasrecorddim) {
+            if (!hasrecorddim && r < 0) {
                 if (nk >= 0 && dimlen[0] != (size_t) nk && !(dimlen[0] == 1 && (k == 0 || k == nk - 1)))
                     quit("%s(): \"%s\": vertical dimension of variable \"%s\" (nk = %zu) does not match grid dimension (nk = %d)", caller, fname, varname, dimlen[0], nk);
                 start[0] = (dimlen[0] == 1) ? 0 : k;
@@ -493,10 +496,7 @@ static void ncu_get_field_slice(const char* caller, const char* fname, const cha
                 count[1] = dimlen[1];
                 count[2] = dimlen[2];
             } else {
-                /*
-                 * 2D variable with record dimension, ignore k
-                 */
-                start[0] = (dimlen[0] == 0) ? 0 : dimlen[0] - 1;
+                start[0] = (r >= 0) ? (size_t) r : ((dimlen[0] == 0) ? 0 : dimlen[0] - 1);
                 start[1] = 0;
                 start[2] = 0;
                 count[0] = 1;
@@ -506,9 +506,9 @@ static void ncu_get_field_slice(const char* caller, const char* fname, const cha
             if ((ni >= 0 && nj >= 0) && (dimlen[2] != (size_t) ni || dimlen[1] != (size_t) nj))
                 quit("%s(): \"%s\": horizontal dimensions of variable \"%s\" (ni = %zu, nj = %zu) do not match grid dimensions (ni = %d, nj = %d)", caller, fname, varname, dimlen[2], dimlen[1], ni, nj);
         } else {
-            if (!hasrecorddim && dimlen[0] != 1)
+            if (r < 0 && !hasrecorddim && dimlen[0] != 1)
                 quit("%s(): \"%s\": %s: for a 3-dimensional variable on unstructured horizontal grid expected the first dimension to be either unlimited or of length 1\n", caller, fname, varname);
-            start[0] = (dimlen[0] == 0) ? 0 : dimlen[0] - 1;
+            start[0] = (r >= 0) ? (size_t) r : ((dimlen[0] == 0) ? 0 : dimlen[0] - 1);
             if (nk >= 0 && dimlen[1] != (size_t) nk) {
                 if (dimlen[1] != 1)
                     quit("%s(): \"%s\": vertical dimension of variable \"%s\" (nk = %zu) does not match grid dimension (nk = %d)", caller, fname, varname, dimlen[1], nk);
@@ -525,11 +525,8 @@ static void ncu_get_field_slice(const char* caller, const char* fname, const cha
         }
     } else if (ndims == 2) {
         if (nj > 0) {
-            if (hasrecorddim)
+            if (hasrecorddim || r >= 0)
                 quit("%s(): \"%s\": can not %s a layer %s a 1D variable \"%s\"", caller, fname, is_write ? "write" : "read", is_write ? "to" : "from", varname);
-            /*
-             * ignore k
-             */
             start[0] = 0;
             start[1] = 0;
             count[0] = dimlen[0];
@@ -537,7 +534,7 @@ static void ncu_get_field_slice(const char* caller, const char* fname, const cha
             if ((ni >= 0 && nj >= 0) && (dimlen[1] != (size_t) ni || dimlen[0] != (size_t) nj))
                 quit("%s(): \"%s\": horizontal dimensions of variable \"%s\" (ni = %zu, nj = %zu) do not match grid dimensions (ni = %d, nj = %d)", caller, fname, varname, dimlen[1], dimlen[0], ni, nj);
         } else {
-            if (!hasrecorddim) {
+            if (!hasrecorddim && r < 0) {
                 if (dimlen[0] != (size_t) nk && !(dimlen[0] == 1 && (k == 0 || k == nk - 1)))
                     quit("%s(): \"%s\": vertical dimension of variable \"%s\" (nk = %zu) does not match grid dimension (nk = %d)", caller, fname, varname, dimlen[0], nk);
                 start[0] = (dimlen[0] == 1) ? 0 : k;
@@ -545,10 +542,7 @@ static void ncu_get_field_slice(const char* caller, const char* fname, const cha
                 count[0] = 1;
                 count[1] = dimlen[1];
             } else {
-                /*
-                 * ignore k in this case
-                 */
-                start[0] = (dimlen[0] == 0) ? 0 : dimlen[0] - 1;
+                start[0] = (r >= 0) ? (size_t) r : ((dimlen[0] == 0) ? 0 : dimlen[0] - 1);
                 start[1] = 0;
                 count[0] = 1;
                 count[1] = dimlen[1];
@@ -560,11 +554,8 @@ static void ncu_get_field_slice(const char* caller, const char* fname, const cha
         if (nj > 0) {
             quit("%s(): %s: can not %s 2D field for \"%s\": # of dimensions = %d", caller, fname, is_write ? "write" : "read", varname, ndims);
         } else {
-            if (hasrecorddim)
+            if (hasrecorddim || r >= 0)
                 quit("%s(): %s: can not %s layer %s a 0D variable \"%s\"", caller, fname, is_write ? "write" : "read", is_write ? "to" : "from", varname);
-            /*
-             * ignore k in this case
-             */
             start[0] = 0;
             count[0] = dimlen[0];
         }
@@ -623,14 +614,39 @@ void ncu_readvardouble(int ncid, int varid, size_t n, double v[])
     ncu_read_data(ncid, varid, NULL, NULL, n, v, 1, 1);
 }
 
+/** Reads one horizontal field (record `r`, layer `k`) from an already-open NetCDF file.
+ */
+void ncu_readfield_record_id(int ncid, char fname[], char varname[], int varid, int r, int k, int ni, int nj, int nk, float* v)
+{
+    size_t start[NC_MAX_DIMS], count[NC_MAX_DIMS], n;
+
+    ncu_get_field_slice("ncu_readfield", fname, varname, ncid, varid, r, k, ni, nj, nk, 0, start, count, &n);
+    ncu_read_data(ncid, varid, start, count, n, v, 0, 0);
+}
+
 /** Reads one horizontal field (layer) from an already-open NetCDF file.
  */
 void ncu_readfield_id(int ncid, char fname[], char varname[], int varid, int k, int ni, int nj, int nk, float* v)
 {
+    ncu_readfield_record_id(ncid, fname, varname, varid, -1, k, ni, nj, nk, v);
+}
+
+/** Writes one horizontal field (record `r`, layer `k`) to an already-open NetCDF file.
+ */
+void ncu_writefield_record_id(int ncid, char fname[], char varname[], int varid, int r, int k, int ni, int nj, int nk, float* v)
+{
     size_t start[NC_MAX_DIMS], count[NC_MAX_DIMS], n;
 
-    ncu_get_field_slice("ncu_readfield", fname, varname, ncid, varid, k, ni, nj, nk, 0, start, count, &n);
-    ncu_read_data(ncid, varid, start, count, n, v, 0, 0);
+    ncu_get_field_slice("ncu_writefield", fname, varname, ncid, varid, r, k, ni, nj, nk, 1, start, count, &n);
+    ncu_preprocess_write(ncid, varid, n, v, 0);
+    ncu_put_vara(ncid, varid, start, count, n, v, 0);
+}
+
+/** Writes one horizontal field (layer) to an already-open NetCDF file.
+ */
+void ncu_writefield_id(int ncid, char fname[], char varname[], int varid, int k, int ni, int nj, int nk, float* v)
+{
+    ncu_writefield_record_id(ncid, fname, varname, varid, -1, k, ni, nj, nk, v);
 }
 
 /** Reads one horizontal field (layer) for a variable from a NetCDF file.
@@ -644,17 +660,6 @@ void ncu_readfield(char fname[], char varname[], int k, int ni, int nj, int nk, 
     ncw_inq_varid(ncid, varname, &varid);
     ncu_readfield_id(ncid, fname, varname, varid, k, ni, nj, nk, v);
     ncw_close(ncid);
-}
-
-/** Writes one horizontal field (layer) to an already-open NetCDF file.
- */
-void ncu_writefield_id(int ncid, char fname[], char varname[], int varid, int k, int ni, int nj, int nk, float* v)
-{
-    size_t start[NC_MAX_DIMS], count[NC_MAX_DIMS], n;
-
-    ncu_get_field_slice("ncu_writefield", fname, varname, ncid, varid, k, ni, nj, nk, 1, start, count, &n);
-    ncu_preprocess_write(ncid, varid, n, v, 0);
-    ncu_put_vara(ncid, varid, start, count, n, v, 0);
 }
 
 /** Writes one horizontal field (layer) for a variable to a NetCDF file.
@@ -678,7 +683,7 @@ void ncu_writefield_double(char fname[], char varname[], int k, int ni, int nj, 
 
     ncw_open(fname, NC_WRITE, &ncid);
     ncw_inq_varid(ncid, varname, &varid);
-    ncu_get_field_slice("ncu_writefield_double", fname, varname, ncid, varid, k, ni, nj, nk, 1, start, count, &n);
+    ncu_get_field_slice("ncu_writefield_double", fname, varname, ncid, varid, -1, k, ni, nj, nk, 1, start, count, &n);
     ncu_preprocess_write(ncid, varid, n, v, 1);
     ncu_put_vara(ncid, varid, start, count, n, v, 1);
     ncw_close(ncid);
@@ -693,7 +698,7 @@ void ncu_readfield_double(char fname[], char varname[], int k, int ni, int nj, i
 
     ncw_open(fname, NC_NOWRITE, &ncid);
     ncw_inq_varid(ncid, varname, &varid);
-    ncu_get_field_slice("ncu_readfield_double", fname, varname, ncid, varid, k, ni, nj, nk, 0, start, count, &n);
+    ncu_get_field_slice("ncu_readfield_double", fname, varname, ncid, varid, -1, k, ni, nj, nk, 0, start, count, &n);
     ncu_read_data(ncid, varid, start, count, n, v, 1, 0);
     ncw_close(ncid);
 }

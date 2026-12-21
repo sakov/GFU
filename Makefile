@@ -146,7 +146,7 @@ tar:
 indent:
 	@for f in common/*.[ch] apps/netcdf/*.[ch] apps/nemo/*.[ch] apps/regrid/.[ch]; do \
 		[ -e "$$f" ] || continue; \
-		indent -T delaunay -T nc_type -T nctype2str -T field -T int8_t -T int16_t -T int32_t -T int64_t -T uint16_t -T uint8_t -T uint32_t -T uint64_t -T size_t -T stringtable -T ncu_val -T grid_t -T hemi_t -T varinfo_t "$$f" -o "$$f.ind"; \
+		indent -T delaunay -T nc_type -T nctype2str -T field -T int8_t -T int16_t -T int32_t -T int64_t -T uint16_t -T uint8_t -T uint32_t -T uint64_t -T size_t -T stringtable -T ncu_val -T grid_t -T hemi_t -T varinfo_t -T job_t "$$f" -o "$$f.ind"; \
 		if cmp -s "$$f" "$$f.ind"; then \
 			rm -f "$$f.ind"; \
 		else \

@@ -47,7 +47,7 @@
 #include "utils.h"
 
 #define PROGRAM_NAME "regrid_ll"
-#define PROGRAM_VERSION "0.19"
+#define PROGRAM_VERSION "0.20"
 
 #define VERBOSE_DEF 1
 #define DEG2RAD (M_PI / 180.0)
@@ -75,9 +75,12 @@ typedef struct {
     int ndims_src;
     size_t dimlen_src[4];
     int dimids_src[4];
-    int unlimdimid_src;
+    int recid_src;
     nc_type nctype;
+    size_t nr;
     size_t nk;
+    int r1;
+    int r2;
     int k1;
     int k2;
     int npoint_filled_tot;
@@ -111,6 +114,12 @@ typedef struct {
     void* interp;
 } hemi_t;
 
+typedef struct {
+    int v;
+    int r;
+    int k;
+} job_t;
+
 /**
  */
 static void printlog(const char* format, ...)
@@ -140,14 +149,12 @@ static void hemi_reset_cache(hemi_t* h)
     h->prev_npoint = -1;
 }
 
-/**
- */
 static void usage(int status)
 {
 #if defined(MPI)
-    printf("  Usage: [mpirun -np <ncpu>] %s -i <src> -o <dst> -v <var1> [<var2> ...] -gi <src grid> <lon> <lat> [<numlayers>] -go <dst grid> <lon> <lat> [<numlayers>] [-k k1 [k2]] [-b] [-d <level>] [-m] [-n] [-s] [-t] [-V <level>]\n", PROGRAM_NAME);
+    printf("  Usage: [mpirun -np <ncpu>] %s -i <src> -o <dst> -v <var1> [<var2> ...] -gi <src grid> <lon> <lat> [<numlayers>] -go <dst grid> <lon> <lat> [<numlayers>] [-r r1 [r2]] [-k k1 [k2]] [-b] [-d <level>] [-m] [-n] [-s] [-t] [-V <level>]\n", PROGRAM_NAME);
 #else
-    printf("  Usage: %s -i <src> -o <dst> -v <var> [...] -gi <src grid> <lon> <lat> [<numlayers>] -go <dst grid> <lon> <lat> [<numlayers>] [-k k1 [k2]] [-b] [-d <level>] [-m] [-n] [-s] [-t] [-V <level>]\n", PROGRAM_NAME);
+    printf("  Usage: %s -i <src> -o <dst> -v <var> [...] -gi <src grid> <lon> <lat> [<numlayers>] -go <dst grid> <lon> <lat> [<numlayers>] [-r r1 [r2]] [-k k1 [k2]] [-b] [-d <level>] [-m] [-n] [-s] [-t] [-V <level>]\n", PROGRAM_NAME);
 #endif
     printf("         %s -v\n", PROGRAM_NAME);
     printf("  Options:\n");
@@ -157,6 +164,7 @@ static void usage(int status)
     printf("                            same horizontal grid)\n");
     printf("    -gi <src grid> <lon> <lat> [<numlayers>] -- source grid\n");
     printf("    -go <dst grid> <lon> <lat> [<numlayers>] -- destination grid\n");
+    printf("    -r r1 [r2] -- interpolate from record r1 to record r2 only\n");
     printf("    -k k1 [k2] -- interpolate from level k1 to level k2 only\n");
     printf("    -b -- flag: do not use the first and last columns of the source field\n");
     printf("    -d <level> -- deflation level (default = as in source)\n");
@@ -175,9 +183,7 @@ static void usage(int status)
     exit(status);
 }
 
-/**
- */
-static void parse_commandline(int argc, char* argv[], char** fname_src, char** fname_dst, int* nvar, char*** varnames, char** grdname_src, char** xname_src, char** yname_src, char** nkname_src, char** grdname_dst, char** xname_dst, char** yname_dst, char** nkname_dst, int* k1, int* k2, int* deflate, int* propagatedown, int* nanfill, int* skipfirstlast, int* transfermask, int* separate, int* verbose)
+static void parse_commandline(int argc, char* argv[], char** fname_src, char** fname_dst, int* nvar, char*** varnames, char** grdname_src, char** xname_src, char** yname_src, char** nkname_src, char** grdname_dst, char** xname_dst, char** yname_dst, char** nkname_dst, int* r1, int* r2, int* k1, int* k2, int* deflate, int* propagatedown, int* nanfill, int* skipfirstlast, int* transfermask, int* separate, int* verbose)
 {
     int i;
 
@@ -242,23 +248,38 @@ static void parse_commandline(int argc, char* argv[], char** fname_src, char** f
             *yname_dst = argv[i++];
             if (i < argc && argv[i][0] != '-')
                 *nkname_dst = argv[i++];
+        } else if (strcmp(&argv[i][1], "r") == 0) {
+            i++;
+            if (i == argc || argv[i][0] == '-')
+                quit("no record found after \"-r\"");
+            if (!str2int(argv[i++], r1))
+                quit("could not convert \"%s\" to int", argv[i - 1]);
+            if (i < argc && argv[i][0] != '-') {
+                if (!str2int(argv[i++], r2))
+                    quit("could not convert \"%s\" to int", argv[i - 1]);
+            }
         } else if (strcmp(&argv[i][1], "k") == 0) {
             i++;
             if (i == argc || argv[i][0] == '-')
                 quit("no level found after \"-k\"");
-            *k1 = atoi(argv[i++]);
-            if (i < argc && argv[i][0] != '-')
-                *k2 = atoi(argv[i++]);
+            if (!str2int(argv[i++], k1))
+                quit("could not convert \"%s\" to int", argv[i - 1]);
+            if (i < argc && argv[i][0] != '-') {
+                if (!str2int(argv[i++], k2))
+                    quit("could not convert \"%s\" to int", argv[i - 1]);
+            }
         } else if (strcmp(&argv[i][1], "d") == 0) {
             i++;
             if (i == argc || argv[i][0] == '-')
                 quit("no deflation level found after \"-d\"");
-            *deflate = atoi(argv[i++]);
+            if (!str2int(argv[i++], deflate))
+                quit("could not convert \"%s\" to int", argv[i - 1]);
         } else if (strcmp(&argv[i][1], "V") == 0) {
             i++;
             if (i == argc || argv[i][0] == '-')
                 quit("no verbosity level found after \"-V\"");
-            *verbose = atoi(argv[i++]);
+            if (!str2int(argv[i++], verbose))
+                quit("could not convert \"%s\" to int", argv[i - 1]);
         } else if (strcmp(&argv[i][1], "b") == 0) {
             *skipfirstlast = 1;
             i++;
@@ -593,6 +614,47 @@ static void interpolate_hemispheres(grid_t* dst, hemi_t hemi[NHEMI], int npoints
         *npoint_dst_out = npoint_dst;
 }
 
+static void copy_record_coords(int ncid_src, int ncid_dst, int recid_src, int r1, int r2)
+{
+    int nvars, vid;
+    char recname[NC_MAX_NAME];
+    int recid_dst;
+
+    if (recid_src < 0)
+        return;
+    ncw_inq_dimname(ncid_src, recid_src, recname);
+    if (!ncw_dim_exists(ncid_dst, recname))
+        return;
+    ncw_inq_dimid(ncid_dst, recname, &recid_dst);
+
+    ncw_inq_nvars(ncid_src, &nvars);
+    for (vid = 0; vid < nvars; ++vid) {
+        char varname[NC_MAX_NAME];
+        nc_type vtype;
+        int ndims;
+        int dimids[NC_MAX_DIMS];
+
+        ncw_inq_var(ncid_src, vid, varname, &vtype, &ndims, dimids, NULL);
+        if (ndims == 1 && dimids[0] == recid_src && !ncw_var_exists(ncid_dst, varname)) {
+            int vid_dst;
+            size_t tsize = ncw_sizeof(vtype);
+            size_t start_src = (size_t) r1;
+            size_t start_dst = 0;
+            size_t count = (size_t) (r2 - r1 + 1);
+            void* buf = malloc(count * tsize);
+
+            ncw_redef(ncid_dst);
+            ncw_def_var(ncid_dst, varname, vtype, 1, &recid_dst, &vid_dst);
+            ncw_copy_atts(ncid_src, vid, ncid_dst, vid_dst);
+            ncw_enddef(ncid_dst);
+
+            ncw_get_vara(ncid_src, vid, &start_src, &count, buf);
+            ncw_put_vara(ncid_dst, vid_dst, &start_dst, &count, buf);
+            free(buf);
+        }
+    }
+}
+
 /**
  */
 int main(int argc, char* argv[])
@@ -610,6 +672,7 @@ int main(int argc, char* argv[])
     char* xname_dst = NULL;
     char* yname_dst = NULL;
     char* nkname_dst = NULL;
+    int r1 = -1, r2 = -1;
     int k1 = -1, k2 = -1;
     int deflate = -1;
     int propagatedown = 0;
@@ -634,11 +697,10 @@ int main(int argc, char* argv[])
     float* vrecv = NULL;
 
     size_t max_nk = 0;
-    int max_k2 = 0;
     size_t i;
     int v, h;
 
-    parse_commandline(argc, argv, &fname_src, &fname_dst, &nvar, &varnames, &grdname_src, &xname_src, &yname_src, &nkname_src, &grdname_dst, &xname_dst, &yname_dst, &nkname_dst, &k1, &k2, &deflate, &propagatedown, &nanfill, &skipfirstlast, &transfermask, &separate, &verbose);
+    parse_commandline(argc, argv, &fname_src, &fname_dst, &nvar, &varnames, &grdname_src, &xname_src, &yname_src, &nkname_src, &grdname_dst, &xname_dst, &yname_dst, &nkname_dst, &r1, &r2, &k1, &k2, &deflate, &propagatedown, &nanfill, &skipfirstlast, &transfermask, &separate, &verbose);
 
     if (fname_src == NULL)
         quit("no input file specified");
@@ -654,6 +716,8 @@ int main(int argc, char* argv[])
         quit("can not transfer source mask to destination (\"-t\") because source mask is not specified (\"<numlayers>\")");
     if (transfermask && nkname_dst != NULL)
         quit("can not both specify destination mask (\"%s\") and ask to transfer it from the source grid (\"-t\")", nkname_dst);
+    if (r1 >= 0 && r2 >= 0 && r2 < r1)
+        quit("nothing to do: r2 < r1");
     if (k1 >= 0 && k2 >= 0 && k2 < k1)
         quit("nothing to do: k2 < k1");
     if (snprintf(fname_dst_tmp, MAXSTRLEN, "%s.tmp", fname_dst) >= MAXSTRLEN)
@@ -686,9 +750,6 @@ int main(int argc, char* argv[])
     ncw_set_quitfn(quit);
     ncu_set_quitfn(quit);
 
-    /*
-     * src metadata for all variables
-     */
     vars = calloc((size_t) nvar, sizeof(varinfo_t));
     ncw_open(fname_src, NC_NOWRITE, &ncid_src);
 
@@ -696,7 +757,9 @@ int main(int argc, char* argv[])
         varinfo_t* vi = &vars[v];
 
         vi->name = varnames[v];
-        vi->unlimdimid_src = -1;
+        vi->recid_src = -1;
+        vi->r1 = r1;
+        vi->r2 = r2;
         vi->k1 = k1;
         vi->k2 = k2;
 
@@ -704,14 +767,11 @@ int main(int argc, char* argv[])
         ncw_inq_vardims(ncid_src, vi->varid_src, 4, &vi->ndims_src, vi->dimlen_src);
         ncw_inq_var(ncid_src, vi->varid_src, NULL, &vi->nctype, NULL, vi->dimids_src, NULL);
 
-        if (ncw_var_hasunlimdim(ncid_src, vi->varid_src)) {
-            ncw_inq_unlimdim(ncid_src, &vi->unlimdimid_src);
-            if (vi->dimlen_src[0] != 1)
-                quit("%s: %s: %s can not handle more than one record yet", fname_src, vi->name, PROGRAM_NAME);
-        } else if (vi->ndims_src == 4) {
-            if (vi->dimlen_src[0] != 1)
-                quit("%s: %s: %s requires the first dimension of a 4-dimensional variable to have size 1", fname_src, vi->name, PROGRAM_NAME);
-            vi->unlimdimid_src = vi->dimids_src[0];
+        if (ncw_var_hasunlimdim(ncid_src, vi->varid_src) || vi->ndims_src == 4) {
+            vi->recid_src = vi->dimids_src[0];
+            vi->nr = vi->dimlen_src[0];
+            if (vi->nr == 0)
+                quit("%s: %s: empty record dimension", fname_src, vi->name);
         }
 
         if (verbose) {
@@ -723,9 +783,6 @@ int main(int argc, char* argv[])
         }
     }
 
-    /*
-     * read source & destination grids on rank 0 and broadcast
-     */
     if (verbose)
         printlog("  src grid = \"%s\"\n", grdname_src);
     if (rank == 0)
@@ -735,18 +792,30 @@ int main(int argc, char* argv[])
         bcast_grid(&src);
 #endif
 
-    /*
-     * verify all variables match the source horizontal grid
-     */
     for (v = 0; v < nvar; ++v) {
         varinfo_t* vi = &vars[v];
 
         if (src.nj > 0) {
             if (vi->ndims_src < 2 || vi->dimlen_src[vi->ndims_src - 1] != src.ni || vi->dimlen_src[vi->ndims_src - 2] != src.nj)
                 quit("%s,%s: horizontal dimensions of variable \"%s\" do not match source grid (%zu x %zu)", fname_src, grdname_src, vi->name, src.nj, src.ni);
+            if (vi->ndims_src == 3 && vi->recid_src < 0 && vi->dimlen_src[0] == 1) {
+                /* Check if another variable treats dimids_src[0] as a record dimension */
+                int v2;
+
+                for (v2 = 0; v2 < nvar; ++v2)
+                    if (vars[v2].recid_src == vi->dimids_src[0]) {
+                        vi->recid_src = vi->dimids_src[0];
+                        vi->nr = 1;
+                        break;
+                    }
+            }
         } else {
             if (vi->ndims_src < 1 || vi->dimlen_src[vi->ndims_src - 1] != src.ni)
-                quit("%s,%s: horizontal dimension of variable \"%s\" does not match source grid (%zu)", fname_src, grdname_src, vi->name, src.ni);
+                quit("%s,%s: horizontal dimension of variable \"%s\" do not match source grid (%zu)", fname_src, grdname_src, vi->name, src.ni);
+            if (vi->ndims_src == 3 && vi->recid_src < 0) {
+                vi->recid_src = vi->dimids_src[0];
+                vi->nr = vi->dimlen_src[0];
+            }
         }
     }
 
@@ -761,9 +830,6 @@ int main(int argc, char* argv[])
         bcast_grid(&dst);
 #endif
 
-    /*
-     * create destination file and define all variables on rank 0
-     */
     if (rank == 0) {
         ncw_create(fname_dst_tmp, NC_CLOBBER | NC_NETCDF4, &ncid_dst);
         ncw_copy_atts(ncid_src, NC_GLOBAL, ncid_dst, NC_GLOBAL);
@@ -825,8 +891,17 @@ int main(int argc, char* argv[])
                     if (rank == 0)
                         ncw_inq_dimname(ncid_src, vi->dimids_src[isrc], dimname);
                 }
-                if (vi->dimids_src[isrc] == vi->unlimdimid_src) {
-                    dimlen_dst[d] = 1;
+                if (vi->dimids_src[isrc] == vi->recid_src) {
+                    if (vi->r1 < 0) {
+                        vi->r1 = 0;
+                        vi->r2 = (int) vi->nr - 1;
+                    } else {
+                        if (vi->r2 < 0)
+                            vi->r2 = vi->r1;
+                        if (vi->r2 >= (int) vi->nr)
+                            quit("%s: %s: requested record r2 = %d exceeds nr = %zu", fname_src, vi->name, vi->r2, vi->nr);
+                    }
+                    dimlen_dst[d] = (size_t) (vi->r2 - vi->r1 + 1);
                 } else {
                     vi->nk = vi->dimlen_src[isrc];
                     if (vi->k1 < 0) {
@@ -838,7 +913,7 @@ int main(int argc, char* argv[])
                             vi->k2 = vi->k1;
                         if (vi->k2 >= (int) vi->nk)
                             quit("%s: %s: requested level k2 = %d exceeds nk = %zu", fname_src, vi->name, vi->k2, vi->nk);
-                        dimlen_dst[d] = vi->k2 - vi->k1 + 1;
+                        dimlen_dst[d] = (size_t) (vi->k2 - vi->k1 + 1);
                     }
                 }
                 isrc--;
@@ -846,18 +921,31 @@ int main(int argc, char* argv[])
 
             if (rank == 0) {
                 if (!ncw_dim_exists(ncid_dst, dimname)) {
-                    ncw_def_dim(ncid_dst, dimname, dimlen_dst[d], &dimids_dst[d]);
+                    size_t def_len = (vi->recid_src >= 0 && d == 0 && ncw_var_hasunlimdim(ncid_src, vi->varid_src)) ? NC_UNLIMITED : dimlen_dst[d];
+
+                    ncw_def_dim(ncid_dst, dimname, def_len, &dimids_dst[d]);
                 } else {
                     size_t existing_len;
+                    int unlim_dst = -1;
 
                     ncw_inq_dimid(ncid_dst, dimname, &dimids_dst[d]);
-                    ncw_inq_dimlen(ncid_dst, dimids_dst[d], &existing_len);
-                    if (existing_len != dimlen_dst[d])
-                        quit("%s: dimension \"%s\" length mismatch (%zu vs %zu) across variables", fname_dst, dimname, existing_len, dimlen_dst[d]);
+                    ncw_inq_unlimdim(ncid_dst, &unlim_dst);
+                    if (dimids_dst[d] != unlim_dst) {
+                        ncw_inq_dimlen(ncid_dst, dimids_dst[d], &existing_len);
+                        if (existing_len != dimlen_dst[d])
+                            quit("%s: dimension \"%s\" length mismatch (%zu vs %zu) across variables", fname_dst, dimname, existing_len, dimlen_dst[d]);
+                    }
                 }
             }
         }
 
+        if (vi->nr == 0) {
+            if (vi->r1 > 0)
+                quit("%s: %s: requested record r1 = %d for a non-record variable", fname_src, vi->name, vi->r1);
+            vi->nr = 1;
+            vi->r1 = 0;
+            vi->r2 = 0;
+        }
         if (vi->nk == 0) {
             if (vi->k1 > 0)
                 quit("%s: %s: requested level k1 = %d for a 2D variable", fname_src, vi->name, vi->k1);
@@ -868,8 +956,6 @@ int main(int argc, char* argv[])
 
         if (vi->nk > max_nk)
             max_nk = vi->nk;
-        if (vi->k2 > max_k2)
-            max_k2 = vi->k2;
 
         if (verbose) {
             printlog("    %s: dst size = ", vi->name);
@@ -887,8 +973,12 @@ int main(int argc, char* argv[])
         }
     }
 
-    if (rank == 0)
+    if (rank == 0) {
         ncw_enddef(ncid_dst);
+        for (v = 0; v < nvar; ++v)
+            if (vars[v].recid_src >= 0)
+                copy_record_coords(ncid_src, ncid_dst, vars[v].recid_src, vars[v].r1, vars[v].r2);
+    }
 
     /*
      * adjust the layer mask if necessary
@@ -970,7 +1060,7 @@ int main(int argc, char* argv[])
     }
 
     /*
-     * layer-by-layer interpolation (outer k batch, inner variable loop)
+     * flattened (v, r, k) interpolation across all MPI ranks
      */
     if (verbose)
         printlog("  interpolating:");
@@ -992,96 +1082,121 @@ int main(int argc, char* argv[])
     }
 
     {
-        int min_k1 = vars[0].k1;
-        int k_base;
+        int njobs = 0;
+        job_t* jobs = NULL;
+        int jid = 0;
+        int job_base;
+        int prev_r = -1;
 
-        for (v = 1; v < nvar; ++v)
-            if (vars[v].k1 < min_k1)
-                min_k1 = vars[v].k1;
+        for (v = 0; v < nvar; ++v)
+            njobs += (vars[v].r2 - vars[v].r1 + 1) * (vars[v].k2 - vars[v].k1 + 1);
 
-        for (k_base = min_k1; k_base <= max_k2; k_base += nprocesses) {
-            int my_k = k_base + rank;
+        jobs = malloc((size_t) njobs * sizeof(job_t));
+        for (v = 0; v < nvar; ++v) {
+            int r_idx, k_idx;
 
-            for (v = 0; v < nvar; ++v) {
-                varinfo_t* vi = &vars[v];
-                int my_active = (my_k >= vi->k1 && my_k <= vi->k2);
-                int my_npoint_in = 0;
-                int my_npoint_dst = 0;
-
-                if (my_active) {
-                    int npoints[NHEMI];
-
-                    ncu_readfield_id(ncid_src, fname_src, vi->name, vi->varid_src, my_k, (int) src.ni, (int) src.nj, (int) vi->nk, vsrc);
-                    for (h = 0; h < NHEMI; ++h)
-                        npoints[h] = pack_points(&src, &hemi[h], vsrc, my_k, skipfirstlast);
-
-                    for (i = 0; i < dst.nij; ++i)
-                        vdst[i] = NAN;
-
-                    my_npoint_in = npoints[HEMI_SOUTH] + npoints[HEMI_NORTH];
-                    if (my_npoint_in > 0)
-                        interpolate_hemispheres(&dst, hemi, npoints, 0, my_k, vdst, &my_npoint_dst);
-                }
-
-                if (rank == 0) {
-                    int r;
-                    int batch_end = k_base + nprocesses;
-
-                    if (batch_end > max_k2 + 1)
-                        batch_end = max_k2 + 1;
-
-                    for (r = 0; k_base + r < batch_end; ++r) {
-                        int cur_k = k_base + r;
-                        float* vwrite = vdst;
-                        int stats[2] = { my_npoint_in, my_npoint_dst };
-                        int npoint_filled = 0;
-
-                        if (cur_k < vi->k1 || cur_k > vi->k2)
-                            continue;
-
-                        if (r > 0) {
-#if defined(MPI)
-                            MPI_Recv(vrecv, (int) dst.nij, MPI_FLOAT, r, cur_k * 2, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
-                            MPI_Recv(stats, 2, MPI_INT, r, cur_k * 2 + 1, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
-#endif
-                            vwrite = vrecv;
-                        }
-
-                        for (i = 0; i < dst.nij; ++i) {
-                            int active_dst = (dst.nk == NULL || cur_k < dst.nk[i]);
-
-                            if (active_dst && isfinite(vwrite[i])) {
-                                if (vi->vdst_last != NULL)
-                                    vi->vdst_last[i] = vwrite[i];
-                            } else if (active_dst && vi->vdst_last != NULL && isfinite(vi->vdst_last[i])) {
-                                vwrite[i] = vi->vdst_last[i];
-                                vi->npoint_filled_tot++;
-                                npoint_filled++;
-                            } else if (!nanfill) {
-                                vwrite[i] = 0.0f;
-                            }
-                        }
-
-                        ncu_writefield_id(ncid_dst, fname_dst_tmp, vi->name, vi->varid_dst, cur_k - vi->k1, (int) dst.ni, (int) dst.nj, vi->k2 - vi->k1 + 1, vwrite);
-                        if (verbose == 1) {
-                            printlog("%c", (cur_k + 1) % 10 ? '.' : '|');
-                        } else if (verbose > 1) {
-                            printlog("\n    %s: k = %d: %d in, %d out", vi->name, cur_k, stats[0], stats[1]);
-                            if (npoint_filled > 0)
-                                printlog(" (%d filled)", npoint_filled);
-                        }
-                    }
-                } else if (my_active) {
-#if defined(MPI)
-                    int stats[2] = { my_npoint_in, my_npoint_dst };
-
-                    MPI_Send(vdst, (int) dst.nij, MPI_FLOAT, 0, my_k * 2, MPI_COMM_WORLD);
-                    MPI_Send(stats, 2, MPI_INT, 0, my_k * 2 + 1, MPI_COMM_WORLD);
-#endif
+            for (r_idx = vars[v].r1; r_idx <= vars[v].r2; ++r_idx) {
+                for (k_idx = vars[v].k1; k_idx <= vars[v].k2; ++k_idx) {
+                    jobs[jid].v = v;
+                    jobs[jid].r = r_idx;
+                    jobs[jid].k = k_idx;
+                    jid++;
                 }
             }
         }
+
+        for (job_base = 0; job_base < njobs; job_base += nprocesses) {
+            int my_job = job_base + rank;
+            int my_npoint_in = 0;
+            int my_npoint_dst = 0;
+
+            if (my_job < njobs) {
+                job_t* jb = &jobs[my_job];
+                varinfo_t* vi = &vars[jb->v];
+                int npoints[NHEMI];
+                int rec_arg = (vi->recid_src >= 0) ? jb->r : -1;
+
+                ncu_readfield_record_id(ncid_src, fname_src, vi->name, vi->varid_src, rec_arg, jb->k, (int) src.ni, (int) src.nj, (int) vi->nk, vsrc);
+                for (h = 0; h < NHEMI; ++h)
+                    npoints[h] = pack_points(&src, &hemi[h], vsrc, jb->k, skipfirstlast);
+
+                for (i = 0; i < dst.nij; ++i)
+                    vdst[i] = NAN;
+
+                my_npoint_in = npoints[HEMI_SOUTH] + npoints[HEMI_NORTH];
+                if (my_npoint_in > 0)
+                    interpolate_hemispheres(&dst, hemi, npoints, 0, jb->k, vdst, &my_npoint_dst);
+            }
+
+            if (rank == 0) {
+                int slot;
+                int batch_end = job_base + nprocesses;
+
+                if (batch_end > njobs)
+                    batch_end = njobs;
+
+                for (slot = 0; job_base + slot < batch_end; ++slot) {
+                    int cur_job = job_base + slot;
+                    job_t* jb = &jobs[cur_job];
+                    varinfo_t* vi = &vars[jb->v];
+                    float* vwrite = vdst;
+                    int stats[2] = { my_npoint_in, my_npoint_dst };
+                    int npoint_filled = 0;
+                    int rec_dst = (vi->recid_src >= 0) ? (jb->r - vi->r1) : -1;
+
+                    if (slot > 0) {
+#if defined(MPI)
+                        MPI_Recv(vrecv, (int) dst.nij, MPI_FLOAT, slot, cur_job * 2, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+                        MPI_Recv(stats, 2, MPI_INT, slot, cur_job * 2 + 1, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+#endif
+                        vwrite = vrecv;
+                    }
+
+                    if (vi->vdst_last != NULL && jb->r != prev_r) {
+                        for (i = 0; i < dst.nij; ++i)
+                            vi->vdst_last[i] = NAN;
+                        prev_r = jb->r;
+                    }
+
+                    for (i = 0; i < dst.nij; ++i) {
+                        int active_dst = (dst.nk == NULL || jb->k < dst.nk[i]);
+
+                        if (active_dst && isfinite(vwrite[i])) {
+                            if (vi->vdst_last != NULL)
+                                vi->vdst_last[i] = vwrite[i];
+                        } else if (active_dst && vi->vdst_last != NULL && isfinite(vi->vdst_last[i])) {
+                            vwrite[i] = vi->vdst_last[i];
+                            vi->npoint_filled_tot++;
+                            npoint_filled++;
+                        } else if (!nanfill) {
+                            vwrite[i] = 0.0f;
+                        }
+                    }
+
+                    ncu_writefield_record_id(ncid_dst, fname_dst_tmp, vi->name, vi->varid_dst, rec_dst, jb->k - vi->k1, (int) dst.ni, (int) dst.nj, vi->k2 - vi->k1 + 1, vwrite);
+                    if (verbose == 1) {
+                        printlog("%c", (cur_job + 1) % 10 ? '.' : '|');
+                    } else if (verbose > 1) {
+                        if (vi->recid_src >= 0)
+                            printlog("\n    %s: r = %d, k = %d: %d in, %d out", vi->name, jb->r, jb->k, stats[0], stats[1]);
+                        else
+                            printlog("\n    %s: k = %d: %d in, %d out", vi->name, jb->k, stats[0], stats[1]);
+                        if (npoint_filled > 0)
+                            printlog(" (%d filled)", npoint_filled);
+                    }
+                }
+            } else if (my_job < njobs) {
+#if defined(MPI)
+                int stats[2] = { my_npoint_in, my_npoint_dst };
+
+                MPI_Send(vdst, (int) dst.nij, MPI_FLOAT, 0, my_job * 2, MPI_COMM_WORLD);
+                MPI_Send(stats, 2, MPI_INT, 0, my_job * 2 + 1, MPI_COMM_WORLD);
+#endif
+            }
+        }
+        free(jobs);
     }
+
     ncw_close(ncid_src);
     if (rank == 0) {
         ncw_close(ncid_dst);
