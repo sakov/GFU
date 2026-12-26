@@ -47,7 +47,7 @@
 #include "utils.h"
 
 #define PROGRAM_NAME "regrid_ll"
-#define PROGRAM_VERSION "0.20"
+#define PROGRAM_VERSION "0.21"
 
 #define VERBOSE_DEF 1
 #define DEG2RAD (M_PI / 180.0)
@@ -102,14 +102,13 @@ typedef struct {
     double sign;                /* -1.0 for south projection (lat > 0), +1.0
                                  * for north */
     int max_points;
+    int npoint;
     float* xsrc;
     float* ysrc;
     float* xdst;
     float* ydst;
     point* points;
     int* idx;
-    int* prev_idx;
-    int prev_npoint;
     delaunay* d;
     void* interp;
 } hemi_t;
@@ -146,7 +145,6 @@ static void hemi_reset_cache(hemi_t* h)
         delaunay_destroy(h->d);
         h->d = NULL;
     }
-    h->prev_npoint = -1;
 }
 
 static void usage(int status)
@@ -515,81 +513,94 @@ static void project_dst(grid_t* dst, hemi_t hemi[NHEMI])
     }
 }
 
-/** Packs valid source points for a given hemisphere into `hemi->points`
- * and records their source indices in `hemi->idx`.
- * If `vals` is NULL, packs `src->nk[i]` (used for mask transfer).
- * Returns the number of packed points.
+/** Packs all surface wet source points (`k = 0`) for active hemispheres and
+ * builds the Delaunay triangulations and linear interpolators once.
  */
-static int pack_points(grid_t* src, hemi_t* hemi, float* vals, int k, int skipfirstlast)
-{
-    int npoint = 0;
-    int have_polar = 0;
-    size_t i;
-
-    if (!hemi->active)
-        return 0;
-
-    for (i = 0; i < src->nij; ++i) {
-        point* p;
-
-        if (skipfirstlast && (i % src->ni == 0 || i % src->ni == src->ni - 1))
-            continue;
-        if (vals != NULL) {
-            if (src->nk != NULL && k >= src->nk[i])
-                continue;
-            if (!isfinite(vals[i]))
-                continue;
-        }
-        if (!isfinite(hemi->xsrc[i]) || !isfinite(hemi->ysrc[i]))
-            continue;
-
-        if (hypot(hemi->xsrc[i], hemi->ysrc[i]) < POLAR_EPS) {
-            if (have_polar)
-                continue;
-            have_polar = 1;
-        }
-
-        hemi->idx[npoint] = (int) i;
-        p = &hemi->points[npoint++];
-        p->x = hemi->xsrc[i];
-        p->y = hemi->ysrc[i];
-        p->z = (vals != NULL) ? vals[i] : src->nk[i];
-    }
-
-    return npoint;
-}
-
-/** Builds or reuses Delaunay triangulations for active hemispheres and
- * interpolates onto dst. If `is_mask` is non-zero, rounds interpolated values
- * into `dst->nk`. Otherwise writes interpolated values to `vdst` (leaving
- * uninterpolated cells as NAN for post-processing on rank 0).
- */
-static void interpolate_hemispheres(grid_t* dst, hemi_t hemi[NHEMI], int npoints[NHEMI], int is_mask, int k, float* vdst, int* npoint_dst_out)
+static void build_surface_triangulation(grid_t* src, hemi_t hemi[NHEMI], int skipfirstlast)
 {
     int h;
     size_t i;
-    int npoint_dst = 0;
 
     for (h = 0; h < NHEMI; ++h) {
-        int n = npoints[h];
+        int npoint = 0;
+        int have_polar = 0;
 
-        if (!hemi[h].active || n == 0) {
-            hemi_reset_cache(&hemi[h]);
+        if (!hemi[h].active)
             continue;
+
+        for (i = 0; i < src->nij; ++i) {
+            point* p;
+
+            if (skipfirstlast && (i % src->ni == 0 || i % src->ni == src->ni - 1))
+                continue;
+            if (src->nk != NULL && src->nk[i] <= 0)
+                continue;
+            if (!isfinite(hemi[h].xsrc[i]) || !isfinite(hemi[h].ysrc[i]))
+                continue;
+
+            if (hypot(hemi[h].xsrc[i], hemi[h].ysrc[i]) < POLAR_EPS) {
+                if (have_polar)
+                    continue;
+                have_polar = 1;
+            }
+
+            hemi[h].idx[npoint] = (int) i;
+            p = &hemi[h].points[npoint++];
+            p->x = hemi[h].xsrc[i];
+            p->y = hemi[h].ysrc[i];
+            p->z = NAN;
         }
 
-        if (n == hemi[h].prev_npoint && hemi[h].d != NULL && memcmp(hemi[h].idx, hemi[h].prev_idx, (size_t) n * sizeof(int)) == 0) {
-            if (hemi[h].interp != NULL)
-                lpi_destroy(hemi[h].interp);
+        hemi[h].npoint = npoint;
+        if (npoint > 0) {
+            hemi[h].d = delaunay_build(npoint, hemi[h].points, 0, NULL, 0, NULL);
             hemi[h].interp = lpi_build(hemi[h].d);
-        } else {
-            hemi_reset_cache(&hemi[h]);
-            hemi[h].d = delaunay_build(n, hemi[h].points, 0, NULL, 0, NULL);
-            hemi[h].interp = lpi_build(hemi[h].d);
-            memcpy(hemi[h].prev_idx, hemi[h].idx, (size_t) n * sizeof(int));
-            hemi[h].prev_npoint = n;
         }
     }
+}
+
+/** Updates `z` values on the surface triangulation for layer `k`, setting land
+ * nodes (`k >= src->nk[i]`) and invalid source values to NAN.
+ * If `vals` is NULL, populates `src->nk[i]` (used for mask transfer `-t`).
+ */
+static int update_layer_values(grid_t* src, hemi_t hemi[NHEMI], const float* vals, int k)
+{
+    int h, p;
+    int nvalid_tot = 0;
+
+    for (h = 0; h < NHEMI; ++h) {
+        if (!hemi[h].active || hemi[h].interp == NULL)
+            continue;
+
+        for (p = 0; p < hemi[h].npoint; ++p) {
+            int idx = hemi[h].idx[p];
+
+            if (vals == NULL) {
+                hemi[h].points[p].z = (double) src->nk[idx];
+                nvalid_tot++;
+            } else if (src->nk != NULL && k >= src->nk[idx]) {
+                hemi[h].points[p].z = NAN;
+            } else {
+                float val = vals[idx];
+
+                hemi[h].points[p].z = isfinite(val) ? (double) val : NAN;
+                if (isfinite(val))
+                    nvalid_tot++;
+            }
+        }
+    }
+
+    return nvalid_tot;
+}
+
+/** Interpolates onto `dst` using the pre-built surface triangulations.
+ * Triangles touching any land/NAN vertex automatically evaluate to NAN.
+ */
+static void interpolate_layer(grid_t* dst, hemi_t hemi[NHEMI], int is_mask, int k, float* vdst, int* npoint_dst_out)
+{
+    size_t i;
+    int npoint_dst = 0;
+
     for (i = 0; i < dst->nij; ++i) {
         int hi = (dst->y[i] > 0.0f) ? HEMI_SOUTH : HEMI_NORTH;
         point p;
@@ -685,8 +696,8 @@ int main(int argc, char* argv[])
     int ncid_src;
     grid_t src, dst;
     hemi_t hemi[NHEMI] = {
-        {0, -1.0, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, -1, NULL, NULL},
-        {0, 1.0, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, -1, NULL, NULL}
+        {0, -1.0, 0, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL},
+        {0, 1.0, 0, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL}
     };
 
     char fname_dst_tmp[MAXSTRLEN];
@@ -1033,9 +1044,9 @@ int main(int argc, char* argv[])
 
             hemi[h].points = malloc(cap * sizeof(point));
             hemi[h].idx = malloc(cap * sizeof(int));
-            hemi[h].prev_idx = malloc(cap * sizeof(int));
         }
     }
+    build_surface_triangulation(&src, hemi, skipfirstlast);
 
     /*
      * optional mask transfer (-t) on rank 0, then broadcast dst.nk
@@ -1046,11 +1057,8 @@ int main(int argc, char* argv[])
 
         dst.nk = calloc(dst.nij, sizeof(int));
         if (rank == 0) {
-            int npoints[NHEMI];
-
-            for (h = 0; h < NHEMI; ++h)
-                npoints[h] = pack_points(&src, &hemi[h], NULL, 0, skipfirstlast);
-            interpolate_hemispheres(&dst, hemi, npoints, 1, 0, NULL, NULL);
+            update_layer_values(&src, hemi, NULL, 0);
+            interpolate_layer(&dst, hemi, 1, 0, NULL, NULL);
         }
 #if defined(MPI)
         MPI_Bcast(dst.nk, (int) dst.nij, MPI_INT, 0, MPI_COMM_WORLD);
@@ -1113,19 +1121,16 @@ int main(int argc, char* argv[])
             if (my_job < njobs) {
                 job_t* jb = &jobs[my_job];
                 varinfo_t* vi = &vars[jb->v];
-                int npoints[NHEMI];
                 int rec_arg = (vi->recid_src >= 0) ? jb->r : -1;
 
                 ncu_readfield_record_id(ncid_src, fname_src, vi->name, vi->varid_src, rec_arg, jb->k, (int) src.ni, (int) src.nj, (int) vi->nk, vsrc);
-                for (h = 0; h < NHEMI; ++h)
-                    npoints[h] = pack_points(&src, &hemi[h], vsrc, jb->k, skipfirstlast);
 
                 for (i = 0; i < dst.nij; ++i)
                     vdst[i] = NAN;
 
-                my_npoint_in = npoints[HEMI_SOUTH] + npoints[HEMI_NORTH];
+                my_npoint_in = update_layer_values(&src, hemi, vsrc, jb->k);
                 if (my_npoint_in > 0)
-                    interpolate_hemispheres(&dst, hemi, npoints, 0, jb->k, vdst, &my_npoint_dst);
+                    interpolate_layer(&dst, hemi, 0, jb->k, vdst, &my_npoint_dst);
             }
 
             if (rank == 0) {
@@ -1215,7 +1220,6 @@ int main(int argc, char* argv[])
         hemi_reset_cache(&hemi[h]);
         free(hemi[h].points);
         free(hemi[h].idx);
-        free(hemi[h].prev_idx);
         free(hemi[h].xsrc);
         free(hemi[h].ysrc);
         free(hemi[h].xdst);
